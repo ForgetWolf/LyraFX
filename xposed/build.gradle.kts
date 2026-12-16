@@ -38,8 +38,8 @@ configure<LibraryExtension> {
         }
     }
     sourceSets {
-        getByName("main").java.srcDir(if (colorTestBuild) "src/colortest/kotlin" else "src/regular/kotlin")
-        if (colorTestBuild) getByName("test").java.srcDir("src/colortestTest/kotlin")
+        getByName("main").kotlin.srcDir(if (colorTestBuild) "src/colortest/kotlin" else "src/regular/kotlin")
+        if (colorTestBuild) getByName("test").kotlin.srcDir("src/colortestTest/kotlin")
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
