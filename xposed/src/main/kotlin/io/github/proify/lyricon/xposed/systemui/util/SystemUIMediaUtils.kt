@@ -150,7 +150,7 @@ object SystemUIMediaUtils {
          */
         private val callback: MediaController.Callback = object : MediaController.Callback() {
             override fun onMetadataChanged(metadata: MediaMetadata?) {
-                if (metadata == null) mainHandler.post { listeners.forEach { it.onSessionsChanged() } }
+                if (metadata == null) mainHandler.post { listeners.forEach { it.onMetadataCleared(controller) } }
                 metadata?.let { m: MediaMetadata ->
                     mainHandler.post {
                         listeners.forEach { it.onMediaChanged(controller, m) }
@@ -244,6 +244,7 @@ object SystemUIMediaUtils {
     interface MediaControllerCallback {
         /** Also emitted when a session disappears without a final playback callback. */
         fun onSessionsChanged() {}
+        fun onMetadataCleared(controller: MediaController) {}
         /** 当歌曲信息（标题、艺人、封面等）更新时触发 */
         fun onMediaChanged(controller: MediaController, metadata: MediaMetadata)
 

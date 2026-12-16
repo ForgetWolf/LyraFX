@@ -257,4 +257,7 @@
     <string name="dialog_visualizer_count">频谱柱子的数量，范围 8–96。</string>
     <string name="item_visualizer_width">柱子粗细</string>
     <string name="dialog_visualizer_width">柱宽占每格间距的比例，范围 20–100%；100% 时柱子之间无间隙。</string>
+    <string name="item_visualizer_layer">显示层级</string>
+    <string name="option_visualizer_background">底层</string>
+    <string name="option_visualizer_foreground">最顶层</string>
 </resources>

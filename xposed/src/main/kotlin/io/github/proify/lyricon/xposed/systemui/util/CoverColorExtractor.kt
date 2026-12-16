@@ -37,42 +37,41 @@ internal object CoverColorExtractor {
     private const val DEFAULT_COLOR = 0xFF20242E.toInt()
 
     /** 封面主色暗化后的卡片背景色。 */
-    fun backdropColor(bitmap: Bitmap): Int = darken(dominantColor(bitmap), DARKEN_FACTOR)
+    fun backdropColor(bitmap: Bitmap): Int = darken(dominantColorOrNull(bitmap) ?: DEFAULT_COLOR, DARKEN_FACTOR)
 
     /**
      * 像素级占优色统计：缩小到 ~24x24 采样求平均，归一到完整 alpha。
      */
-    private fun dominantColor(src: Bitmap): Int {
+    internal fun dominantColorOrNull(src: Bitmap): Int? {
+        var snapshot: Bitmap? = null
+        var thumbnail: Bitmap? = null
         return try {
-            if (src.width <= 0 || src.height <= 0) return DEFAULT_COLOR
-
-            val small = src.scale(SAMPLE_SIZE, SAMPLE_SIZE)
+            if (src.isRecycled || src.width <= 0 || src.height <= 0) return null
+            // Snapshot and HARDWARE readback run on the caller's background worker.
+            val copy = src.copy(Bitmap.Config.ARGB_8888, false) ?: return null
+            snapshot = copy
+            val small = copy.scale(SAMPLE_SIZE, SAMPLE_SIZE)
+            thumbnail = small
             val pixels = IntArray(SAMPLE_SIZE * SAMPLE_SIZE)
             small.getPixels(pixels, 0, SAMPLE_SIZE, 0, 0, SAMPLE_SIZE, SAMPLE_SIZE)
-            if (small !== src) small.recycle()
-
             var r = 0L
             var g = 0L
             var b = 0L
             var n = 0L
-            for (p in pixels) {
-                // 忽略接近透明的像素
-                val a = (p shr 24) and 0xFF
-                if (a < MIN_ALPHA) continue
-                r += (p shr 16) and 0xFF
-                g += (p shr 8) and 0xFF
-                b += p and 0xFF
+            for (pixel in pixels) {
+                if ((pixel ushr 24) < MIN_ALPHA) continue
+                r += (pixel ushr 16) and 0xFF
+                g += (pixel ushr 8) and 0xFF
+                b += pixel and 0xFF
                 n++
             }
-            if (n == 0L) return DEFAULT_COLOR
-            Color.rgb(
-                (r / n).toInt().coerceIn(0, 255),
-                (g / n).toInt().coerceIn(0, 255),
-                (b / n).toInt().coerceIn(0, 255)
-            )
+            if (n == 0L) null else Color.rgb((r / n).toInt(), (g / n).toInt(), (b / n).toInt())
         } catch (_: Exception) {
             YLog.warning(TAG, "dominantColor failed")
-            DEFAULT_COLOR
+            null
+        } finally {
+            if (thumbnail !== snapshot) thumbnail?.recycle()
+            snapshot?.recycle()
         }
     }
 

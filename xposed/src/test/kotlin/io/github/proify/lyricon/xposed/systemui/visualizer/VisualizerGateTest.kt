@@ -13,6 +13,15 @@ class VisualizerGateTest {
         assertFalse(locked.copy(keyguard = false).capture)
     }
 
+    @Test fun passwordSurfaceAllowsSpectrumButControlCenterAndAodStillOverrideIt() {
+        val password = locked.copy(keyguard = false, notificationVisible = false, bouncer = true)
+        assertTrue(password.capture)
+        assertFalse(password.copy(controlCenterVisible = true).capture)
+        assertFalse(password.copy(dozing = true).capture)
+        assertFalse(password.copy(awake = false).capture)
+        assertFalse(password.copy(blocked = true).capture)
+    }
+
     @Test fun sleepAodAndBlockedStatesOverrideBothSurfaces() {
         val both = locked.copy(notificationVisible = true)
         listOf(

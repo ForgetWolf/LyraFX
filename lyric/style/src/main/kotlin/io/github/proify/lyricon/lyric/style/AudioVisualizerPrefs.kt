@@ -2,6 +2,9 @@ package io.github.proify.lyricon.lyric.style
 
 /** Shared by the settings UI and the H4 SystemUI renderer. */
 object AudioVisualizerPrefs {
+    const val KEY_DISPLAY_LAYER = "lyric_style_base_visualizer_display_layer"
+    const val LAYER_BACKGROUND = 0
+    const val LAYER_FOREGROUND = 1
     const val KEY_COLOR_MODE = "lyric_style_base_visualizer_color_mode"
     const val KEY_FIXED_COLOR = "lyric_style_base_visualizer_fixed_color"
     const val COLOR_COVER = 0

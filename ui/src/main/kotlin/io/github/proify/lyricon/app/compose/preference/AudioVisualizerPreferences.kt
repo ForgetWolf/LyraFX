@@ -55,6 +55,19 @@ fun AudioVisualizerPreferences(preferences: SharedPreferences) {
             onClick = { dialog.value = true },
         )
     }
+    var layer by rememberIntPreference(
+        preferences, AudioVisualizerPrefs.KEY_DISPLAY_LAYER, AudioVisualizerPrefs.LAYER_BACKGROUND
+    )
+    OverlaySpinnerPreference(
+        title = stringResource(R.string.item_visualizer_layer),
+        startAction = { IconActions(painterResource(R.drawable.ic_stack)) },
+        items = listOf(
+            DropdownItem(title = stringResource(R.string.option_visualizer_background)),
+            DropdownItem(title = stringResource(R.string.option_visualizer_foreground)),
+        ),
+        selectedIndex = layer.coerceIn(0, 1),
+        onSelectedIndexChange = { layer = it },
+    )
     var heightPercent by rememberIntPreference(
         preferences, AudioVisualizerPrefs.KEY_MAX_HEIGHT_PERCENT, AudioVisualizerPrefs.DEFAULT_HEIGHT_PERCENT
     )

@@ -28,6 +28,7 @@ import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 
 /** H4-only adapter. Missing contracts disable this feature without changing the host. */
 object H4AudioVisualizer {
@@ -143,7 +144,11 @@ object H4AudioVisualizer {
         private var requested = false
         private var playingToken: android.media.session.MediaSession.Token? = null
         private var coverToken: android.media.session.MediaSession.Token? = null
-        private var coverMetadata: MediaMetadata? = null
+        private var coverMetadata: MediaMetadata? = null // latest event snapshot
+        private var coverDirty = true
+        private var lastColorMode = -1
+        private var paletteTask: Future<*>? = null
+        private lateinit var window: FrameLayout
         private var colorTicket = 0
         private var coverColor: Int? = null
         private var receiverRegistered = false
@@ -166,12 +171,26 @@ object H4AudioVisualizer {
         private val layoutListener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> schedule() }
         private val mediaListener = object : SystemUIMediaUtils.MediaControllerCallback {
             override fun onSessionsChanged() = schedule()
-            override fun onMediaChanged(controller: MediaController, metadata: MediaMetadata) = schedule()
+            override fun onMediaChanged(controller: MediaController, metadata: MediaMetadata) {
+                if (controller.sessionToken == coverToken) {
+                    coverMetadata = metadata
+                    invalidateCover()
+                }
+                schedule()
+            }
+            override fun onMetadataCleared(controller: MediaController) {
+                if (controller.sessionToken == coverToken) {
+                    coverMetadata = null
+                    invalidateCover()
+                }
+                schedule()
+            }
             override fun onPlaybackStateChanged(controller: MediaController, state: PlaybackState) = schedule()
             override fun onSessionDestroyed(controller: MediaController) = schedule()
         }
 
         fun attach() {
+            window = read(owner, "mNotificationShadeWindowView") as FrameLayout
             expand = read(owner, "expandHelper")
             status = read(owner, "statusBarStateController")
             keyguard = read(owner, "keyguardStateController")
@@ -184,12 +203,12 @@ object H4AudioVisualizer {
             subscribe(wakefulness, "com.android.systemui.keyguard.WakefulnessLifecycle\$Observer", "addObserver", "removeObserver")
             subscribe(shade, "com.android.systemui.plugins.miui.shade.ShadeSwitchController\$OnShadeSwitchChangedListener", "addOnShadeSwitchChangedListener", "removeOnShadeSwitchChangedListener")
 
-            // Above theme background, below panel content. Missing/late backgrounds are handled
-            // again on layout. Never change host notification order or touch handlers.
-            panel.addView(spectrum, 0, FrameLayout.LayoutParams(
+            // Use the outer shade window so ordering includes clock, notifications and bouncer.
+            // Reorder only our own child; host touch handlers remain in control.
+            window.addView(spectrum, 0, FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
             ))
-            panel.addOnLayoutChangeListener(layoutListener)
+            window.addOnLayoutChangeListener(layoutListener)
             prefs.registerOnSharedPreferenceChangeListener(preferenceListener)
             SystemUIMediaUtils.registerListener(mediaListener)
             val filter = IntentFilter().apply {
@@ -244,14 +263,13 @@ object H4AudioVisualizer {
                 val showing = read(keyguard, "mShowing") as Boolean
                 val gate = VisualizerGate(
                     enabled = prefs.getBoolean(BasicStyle.KEY_AUDIO_VISUALIZATION_ENABLED, false),
-                    attached = panel.isAttachedToWindow && panel.isShown,
-                    awake = panel.display?.state == Display.STATE_ON &&
+                    attached = window.isAttachedToWindow && window.isShown,
+                    awake = window.display?.state == Display.STATE_ON &&
                         (read(wakefulness, "mWakefulness") as Int) == 2,
                     dozing = aodTransition || invoke(status, "isDozing") as Boolean ||
                         (invoke(status, "getDozeAmount") as Float) > 0f,
                     keyguard = showing && state == 1,
                     blocked = read(keyguard, "mOccluded") as Boolean ||
-                        read(keyguard, "mPrimaryBouncerShowing") as Boolean ||
                         read(keyguard, "mKeyguardGoingAway") as Boolean ||
                         read(keyguard, "mKeyguardFadingAway") as Boolean,
                     notificationVisible = invoke(expand, "getVisible") as Boolean &&
@@ -260,20 +278,22 @@ object H4AudioVisualizer {
                     controlCenterVisible = invoke(controlCenter, "getExpanded") as Boolean ||
                         invoke(shade, "getSwitching") as Boolean,
                     playing = controller != null,
+                    bouncer = read(keyguard, "mPrimaryBouncerShowing") as Boolean,
                 )
                 if (!gate.capture) {
                     stop()
                     return
                 }
                 updateConfig()
-                updateColor(controller!!)
-                if (!requested || playingToken != controller.sessionToken) {
+                val selectedController = controller!!
+                if (!requested || playingToken != selectedController.sessionToken) {
                     stop()
                     requested = true
-                    playingToken = controller.sessionToken
+                    playingToken = selectedController.sessionToken
                     capture.start()
-                    YLog.info(TAG, "FFT requested for ${controller.packageName} (global mix)")
+                    YLog.info(TAG, "FFT requested for ${selectedController.packageName} (global mix)")
                 }
+                updateColor(selectedController)
             } catch (error: Exception) {
                 stop()
                 YLog.error(TAG, "H4 state unavailable; visualizer hidden", error)
@@ -295,46 +315,87 @@ object H4AudioVisualizer {
         }
 
         private fun positionLayer() {
-            val background = hostField(owner, "themeBackgroundView").get(owner) as? View
-            if (background?.parent === panel) {
-                val current = panel.indexOfChild(spectrum)
-                val backgroundIndex = panel.indexOfChild(background)
-                if (current <= backgroundIndex) {
-                    panel.removeView(spectrum)
-                    panel.addView(spectrum, panel.indexOfChild(background) + 1)
+            val foreground = prefs.getInt(AudioVisualizerPrefs.KEY_DISPLAY_LAYER,
+                AudioVisualizerPrefs.LAYER_BACKGROUND) == AudioVisualizerPrefs.LAYER_FOREGROUND
+            if (foreground) {
+                var highestZ = 0f
+                for (i in 0 until window.childCount) {
+                    val child = window.getChildAt(i)
+                    if (child !== spectrum) highestZ = maxOf(highestZ, child.z)
+                }
+                spectrum.translationZ = highestZ + context.resources.displayMetrics.density
+                if (window.indexOfChild(spectrum) != window.childCount - 1) window.bringChildToFront(spectrum)
+            } else {
+                spectrum.translationZ = 0f
+                val id = context.resources.getIdentifier("scrim_behind", "id", context.packageName)
+                val background = if (id != 0) window.findViewById<View>(id) else null
+                var target = 0
+                if (background?.parent === window) {
+                    for (i in 0 until window.childCount) {
+                        val child = window.getChildAt(i)
+                        if (child === background) { target++; break }
+                        if (child !== spectrum) target++
+                    }
+                }
+                if (window.indexOfChild(spectrum) != target) {
+                    window.removeView(spectrum)
+                    window.addView(spectrum, target)
                 }
             }
         }
 
         private fun monetColor(): Int = context.getColor(android.R.color.system_accent1_200)
 
+        private fun invalidateCover() {
+            colorTicket++
+            paletteTask?.cancel(false)
+            coverDirty = true
+            coverColor = null
+        }
+
         private fun updateColor(controller: MediaController) {
             val mode = prefs.getInt(AudioVisualizerPrefs.KEY_COLOR_MODE, AudioVisualizerPrefs.COLOR_COVER)
-            val metadata = controller.metadata
-            if (mode == AudioVisualizerPrefs.COLOR_COVER &&
-                (coverToken != controller.sessionToken || coverMetadata !== metadata)) {
+            if (coverToken != controller.sessionToken) {
                 coverToken = controller.sessionToken
-                coverMetadata = metadata
-                coverColor = null
-                val ticket = ++colorTicket
-                val bitmap = metadata?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
-                    ?: metadata?.getBitmap(MediaMetadata.METADATA_KEY_ART)
-                    ?: metadata?.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
-                if (bitmap != null) paletteWorker.execute {
-                    val color = runCatching {
+                coverMetadata = controller.metadata // once per selection; updates arrive as events
+                invalidateCover()
+            }
+            if (lastColorMode != mode) {
+                invalidateCover()
+                lastColorMode = mode
+            }
+            if (mode == AudioVisualizerPrefs.COLOR_COVER && coverDirty) requestCoverColor()
+            applyColor()
+        }
+
+        private fun requestCoverColor() {
+            coverDirty = false
+            val ticket = ++colorTicket
+            val metadata = coverMetadata
+            paletteTask = paletteWorker.submit {
+                val color = runCatching {
+                    val bitmap = metadata?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+                        ?: metadata?.getBitmap(MediaMetadata.METADATA_KEY_ART)
+                        ?: metadata?.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
+                    val dominant = bitmap?.let { CoverColorExtractor.dominantColorOrNull(it) }
+                    dominant?.let {
                         val hsv = FloatArray(3)
-                        Color.colorToHSV(CoverColorExtractor.backdropColor(bitmap), hsv)
+                        Color.colorToHSV(it, hsv)
                         hsv[2] = maxOf(hsv[2], 0.8f)
                         Color.HSVToColor(hsv)
-                    }.getOrNull()
-                    main.post {
-                        if (!closed && ticket == colorTicket) {
-                            coverColor = color
-                            schedule()
-                        }
+                    }
+                }.getOrNull()
+                main.post {
+                    if (!closed && ticket == colorTicket) {
+                        coverColor = color
+                        applyColor() // no schedule(): completion must not trigger another request
                     }
                 }
             }
+        }
+
+        private fun applyColor() {
+            val mode = prefs.getInt(AudioVisualizerPrefs.KEY_COLOR_MODE, AudioVisualizerPrefs.COLOR_COVER)
             spectrum.setSpectrumColor(when (mode) {
                 AudioVisualizerPrefs.COLOR_FIXED -> prefs.getInt(
                     AudioVisualizerPrefs.KEY_FIXED_COLOR, AudioVisualizerPrefs.DEFAULT_COLOR
@@ -350,6 +411,7 @@ object H4AudioVisualizer {
                 requested = false
                 playingToken = null
                 capture.stop()
+                invalidateCover()
             }
         }
 
@@ -367,13 +429,14 @@ object H4AudioVisualizer {
             main.removeCallbacks(refresh)
             removals.asReversed().forEach { runCatching { it() } }
             removals.clear()
-            panel.removeOnLayoutChangeListener(layoutListener)
+            if (::window.isInitialized) window.removeOnLayoutChangeListener(layoutListener)
             runCatching { prefs.unregisterOnSharedPreferenceChangeListener(preferenceListener) }
             SystemUIMediaUtils.unregisterListener(mediaListener)
             if (receiverRegistered) runCatching { context.unregisterReceiver(receiver) }
             (spectrum.parent as? ViewGroup)?.removeView(spectrum)
             capture.close()
-            paletteWorker.shutdown()
+            paletteTask?.cancel(false)
+            paletteWorker.shutdownNow()
         }
     }
 
