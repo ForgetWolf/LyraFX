@@ -18,13 +18,13 @@ import android.widget.FrameLayout
 import io.github.libxposed.api.XposedModule
 import io.github.proify.lyricon.lyric.style.AudioVisualizerPrefs
 import io.github.proify.lyricon.lyric.style.BasicStyle
+import io.github.proify.lyricon.xposed.hook.BaseHook
+import io.github.proify.lyricon.xposed.hook.HostAccess
 import io.github.proify.lyricon.xposed.logger.YLog
 import io.github.proify.lyricon.xposed.systemui.lyric.LyricPrefs
 import io.github.proify.lyricon.xposed.systemui.util.SpectrumArtworkPalette
 import io.github.proify.lyricon.xposed.systemui.util.SystemUIMediaUtils
 import java.lang.reflect.Proxy
-import java.lang.reflect.Field
-import java.lang.reflect.Method
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
@@ -33,18 +33,19 @@ import java.util.concurrent.Future
 object H4AudioVisualizer {
     private const val TAG = "AudioVisualizer"
     private val main = Handler(Looper.getMainLooper())
+    private val access = HostAccess()
     private var binding: Binding? = null
+    private var installedHandle: AutoCloseable? = null
     private var installed = false
     private var ready = false
     private var active = false
     private var pendingBinding: (() -> Unit)? = null
-    private val fields = ConcurrentHashMap<Pair<Class<*>, String>, Field>()
-    private val methods = ConcurrentHashMap<Pair<Class<*>, String>, Method>()
 
     fun install(module: XposedModule, loader: ClassLoader) {
         if (installed) return
         installed = true
-        try {
+        val hook = BaseHook(module, TAG)
+        installedHandle = hook.transaction("h4-visualizer") {
             // H4-specific clock contract; deliberately do not load this adapter on H3.
             val tracker = loader.loadClass("com.android.keyguard.clock.animation.AnimationTracker")
             val aodMethod = loader.loadClass("com.android.keyguard.clock.KeyguardClockContainer").getDeclaredMethod(
@@ -54,9 +55,8 @@ object H4AudioVisualizer {
             val injector = loader.loadClass("com.android.systemui.shade.NotificationPanelViewControllerInjector")
             val constructors = injector.declaredConstructors
             require(constructors.size == 1) { "Unexpected H4 panel constructor contract" }
-            module.hook(constructors.single()).intercept { chain ->
-                val result = chain.proceed()
-                val owner = chain.thisObject ?: return@intercept result
+            after(constructors.single(), "panel-ctor") { chain, _ ->
+                val owner = chain.thisObject ?: return@after
                 main.post {
                     if (!ready) return@post
                     val bind: () -> Unit = {
@@ -71,18 +71,16 @@ object H4AudioVisualizer {
                     }
                     if (active) bind() else pendingBinding = bind
                 }
-                result
             }
-            module.hook(aodMethod).intercept { chain ->
+            before(aodMethod, "aod") { chain ->
                 val entering = chain.args[0] as Boolean
                 if (Looper.myLooper() == Looper.getMainLooper()) binding?.setAodTransition(entering)
                 else main.post { binding?.setAodTransition(entering) }
-                chain.proceed()
             }
+        }
+        if (installedHandle != null) {
             ready = true
             YLog.info(TAG, "H4 panel visualizer adapter installed")
-        } catch (error: Exception) {
-            YLog.error(TAG, "H4 visualizer contract unavailable; feature disabled", error)
         }
     }
 
@@ -135,10 +133,13 @@ object H4AudioVisualizer {
         private val paletteWorker = Executors.newSingleThreadExecutor { task ->
             Thread(task, "LyraFX-CoverColor").apply { isDaemon = true }
         }
-        private val capture = VisualizerCapture(
-            onLevels = { values, count -> if (requested && !closed) spectrum.submit(values, count) },
-            onReady = { if (!closed) spectrum.setRunning(requested && it) },
-        )
+        private val uidCache = ConcurrentHashMap<String, Int>()
+        private var policyCapture: AudioPolicyCapture? = null
+        private var visualizerCapture: VisualizerCapture? = null
+        private var activeCapture: SpectrumCapture? = null
+        private var activeBackend = -1
+        private var activeUid = -1
+        private var currentBarCount = AudioVisualizerPrefs.DEFAULT_BAR_COUNT
         private var closed = false
         private var requested = false
         private var playingToken: android.media.session.MediaSession.Token? = null
@@ -285,17 +286,35 @@ object H4AudioVisualizer {
                 }
                 updateConfig()
                 val selectedController = controller!!
-                if (!requested || playingToken != selectedController.sessionToken) {
+                val backend = prefs.getInt(
+                    AudioVisualizerPrefs.KEY_CAPTURE_BACKEND,
+                    AudioVisualizerPrefs.BACKEND_AUDIO_POLICY,
+                ).coerceIn(AudioVisualizerPrefs.BACKEND_AUDIO_POLICY, AudioVisualizerPrefs.BACKEND_VISUALIZER)
+                val uid = resolveUid(selectedController.packageName)
+                if (!requested ||
+                    playingToken != selectedController.sessionToken ||
+                    activeBackend != backend ||
+                    activeUid != uid
+                ) {
                     stop()
                     requested = true
                     playingToken = selectedController.sessionToken
-                    capture.start()
-                    YLog.info(TAG, "FFT requested for ${selectedController.packageName} (global mix)")
+                    activeBackend = backend
+                    activeUid = uid
+                    val capture = captureFor(backend)
+                    activeCapture = capture
+                    capture.setBarCount(currentBarCount)
+                    capture.start(uid)
+                    val modeName = if (backend == AudioVisualizerPrefs.BACKEND_AUDIO_POLICY) "AudioPolicy uid=$uid" else "Visualizer(0)"
+                    YLog.info(TAG, "FFT requested for ${selectedController.packageName} ($modeName)")
                 }
                 updateColor(selectedController)
             } catch (error: Exception) {
                 stop()
                 YLog.error(TAG, "H4 state unavailable; visualizer hidden", error)
+            } catch (error: LinkageError) {
+                stop()
+                YLog.error(TAG, "H4 state linkage unavailable; visualizer hidden", error)
             }
         }
 
@@ -309,8 +328,41 @@ object H4AudioVisualizer {
             val width = AudioVisualizerPrefs.clampBarWidthPercent(prefs.getInt(
                 AudioVisualizerPrefs.KEY_BAR_WIDTH_PERCENT, AudioVisualizerPrefs.DEFAULT_BAR_WIDTH_PERCENT
             ))
+            currentBarCount = count
             spectrum.setConfig(height, count, width)
-            capture.setBarCount(count)
+            activeCapture?.setBarCount(count)
+        }
+
+        private fun captureFor(backend: Int): SpectrumCapture =
+            if (backend == AudioVisualizerPrefs.BACKEND_VISUALIZER) {
+                visualizerCapture ?: VisualizerCapture(
+                    onLevels = { values, count ->
+                        if (requested && !closed && activeBackend == backend) spectrum.submit(values, count)
+                    },
+                    onReady = { captureReady(backend, it) },
+                ).also { visualizerCapture = it }
+            } else {
+                policyCapture ?: AudioPolicyCapture(
+                    context = context,
+                    onLevels = { values, count ->
+                        if (requested && !closed && activeBackend == backend) spectrum.submit(values, count)
+                    },
+                    onReady = { captureReady(backend, it) },
+                ).also { policyCapture = it }
+            }
+
+        private fun captureReady(backend: Int, ready: Boolean) {
+            if (closed || !requested || activeBackend != backend) return
+            if (ready) spectrum.setRunning(true)
+            else stop() // invalidate pending frames; retry only on a later host/media event
+        }
+
+        private fun resolveUid(packageName: String?): Int {
+            if (packageName.isNullOrBlank()) return -1
+            return uidCache.getOrPut(packageName) {
+                runCatching { context.packageManager.getApplicationInfo(packageName, 0).uid }
+                    .getOrDefault(-1)
+            }
         }
 
         private fun positionLayer() {
@@ -423,7 +475,8 @@ object H4AudioVisualizer {
             if (requested) {
                 requested = false
                 playingToken = null
-                capture.stop()
+                activeUid = -1
+                activeCapture?.stop()
                 invalidateCover()
             }
         }
@@ -447,29 +500,17 @@ object H4AudioVisualizer {
             SystemUIMediaUtils.unregisterListener(mediaListener)
             if (receiverRegistered) runCatching { context.unregisterReceiver(receiver) }
             (spectrum.parent as? ViewGroup)?.removeView(spectrum)
-            capture.close()
+            activeCapture = null
+            policyCapture?.close()
+            policyCapture = null
+            visualizerCapture?.close()
+            visualizerCapture = null
             paletteTask?.cancel(false)
             paletteWorker.shutdownNow()
         }
     }
 
-    private fun hostField(owner: Any, name: String): Field = fields.getOrPut(owner.javaClass to name) {
-        var type: Class<*>? = owner.javaClass
-        var found: Field? = null
-        while (type != null) {
-            val field = runCatching { type!!.getDeclaredField(name) }.getOrNull()
-            if (field != null) { found = field; break }
-            type = type.superclass
-        }
-        (found ?: throw NoSuchFieldException("${owner.javaClass.name}.$name"))
-            .apply { isAccessible = true }
-    }
+    private fun read(owner: Any, name: String): Any = access.field(owner, name)
 
-    private fun read(owner: Any, name: String): Any = hostField(owner, name).get(owner)
-        ?: throw IllegalStateException("Null H4 member $name")
-
-    private fun invoke(owner: Any, name: String): Any = methods.getOrPut(owner.javaClass to name) {
-        owner.javaClass.getMethod(name)
-    }.invoke(owner)
-        ?: throw IllegalStateException("Null H4 result $name")
+    private fun invoke(owner: Any, name: String): Any = access.call(owner, name)
 }

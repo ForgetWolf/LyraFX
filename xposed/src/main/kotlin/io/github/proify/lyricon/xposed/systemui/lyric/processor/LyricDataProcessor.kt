@@ -6,13 +6,9 @@
 
 package io.github.proify.lyricon.xposed.systemui.lyric.processor
 
-import io.github.proify.lyricon.lyric.model.LyricWord
 import io.github.proify.lyricon.lyric.model.Song
-import io.github.proify.lyricon.lyric.style.BasicStyle
 import io.github.proify.lyricon.lyric.style.LyricStyle
 import io.github.proify.lyricon.xposed.systemui.lyric.LyricPrefs
-import io.github.proify.lyricon.xposed.systemui.util.ChineseConverter.toSimplified
-import io.github.proify.lyricon.xposed.systemui.util.ChineseConverter.toTraditional
 
 /**
  * 歌词数据加工引擎
@@ -24,12 +20,10 @@ object LyricDataProcessor {
 
     /**
      * 执行前置加工。
-     * 职责：处理繁简转换、屏蔽词等基础数据清洗。
+     * 职责：处理屏蔽词等基础数据清洗。
      */
     fun executePreProcessing(song: Song): Song {
-        return song
-            .let(::filterBlockedWords)
-            .let(::convertChineseCharacters)
+        return filterBlockedWords(song)
     }
 
     /**
@@ -64,34 +58,5 @@ object LyricDataProcessor {
                 line
             }
         })
-    }
-
-    private fun convertChineseCharacters(song: Song): Song {
-        val mode = LyricPrefs.baseStyle.chineseConversionMode
-        if (mode == BasicStyle.CHINESE_CONVERSION_OFF) return song
-
-        val convert: (String?) -> String? = when (mode) {
-            BasicStyle.CHINESE_CONVERSION_TRADITIONAL -> { v -> v?.toTraditional() }
-            BasicStyle.CHINESE_CONVERSION_SIMPLIFIED -> { v -> v?.toSimplified() }
-            else -> { v -> v }
-        }
-
-        val convertWord: (List<LyricWord>?) -> List<LyricWord>? = { words ->
-            words?.map { word ->
-                word.copy(text = convert(word.text))
-            }
-        }
-
-        return song.copy(
-            name = convert(song.name),
-            artist = convert(song.artist),
-            lyrics = song.lyrics?.map { line ->
-                line.copy(
-                    words = convertWord(line.words),
-                    translationWords = convertWord(line.translationWords),
-                    secondaryWords = convertWord(line.secondaryWords),
-                )
-            }
-        ).normalize()
     }
 }

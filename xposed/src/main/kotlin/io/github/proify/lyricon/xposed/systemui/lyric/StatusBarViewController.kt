@@ -21,7 +21,6 @@ import io.github.proify.common.android.extensions.dp
 import io.github.proify.common.android.extensions.isLandScape
 import io.github.proify.common.android.extensions.setColorAlpha
 import io.github.proify.common.android.extensions.toBitmap
-import io.github.proify.lyricon.app.bridge.AppBridge.LyricGesturePrefs
 import io.github.proify.lyricon.colorextractor.palette.ColorExtractor
 import io.github.proify.lyricon.colorextractor.palette.ColorPaletteResult
 import io.github.proify.lyricon.common.util.ResourceMapper
@@ -29,7 +28,6 @@ import io.github.proify.lyricon.common.util.ScreenStateMonitor
 import io.github.proify.lyricon.lyric.style.BasicStyle
 import io.github.proify.lyricon.lyric.style.LyricStyle
 import io.github.proify.lyricon.statusbarlyric.StatusBarLyric
-import io.github.proify.lyricon.statusbarlyric.gesture.GestureType
 import io.github.proify.lyricon.xposed.logger.YLog
 import io.github.proify.lyricon.xposed.systemui.hook.ClockViewFinder
 import io.github.proify.lyricon.xposed.systemui.hook.OplusCapsuleHooker
@@ -54,13 +52,6 @@ class StatusBarViewController(
     val context: Context = statusBarView.context.applicationContext
     val visibilityController: ViewVisibilityController = ViewVisibilityController(statusBarView)
     val lyricView: StatusBarLyric by lazy { createLyricView(currentLyricStyle) }
-
-    // --- 手势控制状态 (随偏好热更新) ---
-    private var gestureEnabled: Boolean = LyricGesturePrefs.DEFAULT_ENABLED
-    private var swipeLeftAction: Int = LyricGesturePrefs.DEFAULT_SWIPE_LEFT
-    private var swipeRightAction: Int = LyricGesturePrefs.DEFAULT_SWIPE_RIGHT
-    private var tapAction: Int = LyricGesturePrefs.DEFAULT_TAP
-    private var longPressAction: Int = LyricGesturePrefs.DEFAULT_LONG_PRESS
 
     private var lastAnchor = ""
     private var lastInsertionOrder = -1
@@ -96,10 +87,6 @@ class StatusBarViewController(
         ScreenStateMonitor.addListener(this)
         lyricView.onPlayingChanged = { _ -> }
 
-        // 手势控制:读取偏好并绑定回调,手势动作可配置
-        refreshGestureConfig()
-        lyricView.gestureListener = { gesture -> onLyricGesture(gesture) }
-
         StatusBarColorMonitor.bindStatusBar(statusBarView)
         colorMonitorView = getClockView()
         StatusBarColorMonitor.bindClockView(colorMonitorView)
@@ -115,8 +102,6 @@ class StatusBarViewController(
         lyricView.removeOnAttachStateChangeListener(lyricAttachListener)
         ScreenStateMonitor.removeListener(this)
         lyricView.onPlayingChanged = null
-        lyricView.gestureListener = null
-        lyricView.setOnClickListener(null)
         StatusBarColorMonitor.removeListener(colorChangeListener)
         colorMonitorView?.let { StatusBarColorMonitor.unbindClockView(it) }
         colorMonitorView = null
@@ -196,7 +181,6 @@ class StatusBarViewController(
             updateLocation(basicStyle)
         }
         lyricView.updateStyle(lyricStyle)
-        refreshGestureConfig()
 
         systemStatusBarColor?.let { updateStatusColor(it) }
     }
@@ -307,60 +291,6 @@ class StatusBarViewController(
 
     private fun createLyricView(style: LyricStyle) =
         StatusBarLyric(context, style, getClockView() as? TextView)
-
-    // --- 手势控制 ---
-
-    /**
-     * 从偏好刷新手势配置,并同步视图的手势开关与点击行为。
-     *
-     * 手势关闭时保留旧版"单击打开控制面板"的行为(通过点击监听器委托)。
-     */
-    private fun refreshGestureConfig() {
-        gestureEnabled = LyricPrefs.gestureEnabled
-        swipeLeftAction = LyricPrefs.gestureAction(
-            LyricGesturePrefs.KEY_SWIPE_LEFT,
-            LyricGesturePrefs.DEFAULT_SWIPE_LEFT
-        )
-        swipeRightAction = LyricPrefs.gestureAction(
-            LyricGesturePrefs.KEY_SWIPE_RIGHT,
-            LyricGesturePrefs.DEFAULT_SWIPE_RIGHT
-        )
-        tapAction = LyricPrefs.gestureAction(
-            LyricGesturePrefs.KEY_TAP,
-            LyricGesturePrefs.DEFAULT_TAP
-        )
-        longPressAction = LyricPrefs.gestureAction(
-            LyricGesturePrefs.KEY_LONG_PRESS,
-            LyricGesturePrefs.DEFAULT_LONG_PRESS
-        )
-
-        lyricView.gestureEnabled = gestureEnabled
-        lyricView.hapticEnabled = LyricPrefs.gestureHapticEnabled
-
-        lyricView.setOnClickListener(null)
-    }
-
-    /**
-     * 手势回调入口:根据当前配置将手势映射为动作并执行
-     */
-    private fun onLyricGesture(gesture: GestureType) {
-        if (!gestureEnabled) return
-
-        val action = when (gesture) {
-            GestureType.SWIPE_LEFT -> swipeLeftAction
-            GestureType.SWIPE_RIGHT -> swipeRightAction
-            GestureType.TAP -> tapAction
-            GestureType.LONG_PRESS -> longPressAction
-        }
-
-        when (action) {
-            LyricGesturePrefs.ACTION_NONE -> Unit
-            LyricGesturePrefs.ACTION_TOGGLE_PLAY -> PlaybackControl.togglePlay()
-            LyricGesturePrefs.ACTION_PREVIOUS -> PlaybackControl.previous()
-            LyricGesturePrefs.ACTION_NEXT -> PlaybackControl.next()
-            else -> YLog.warning(TAG, "Unknown gesture action: $action")
-        }
-    }
 
     fun highlightView(idName: String?) {
         YLog.info(TAG, "Highlighting view id:$idName")

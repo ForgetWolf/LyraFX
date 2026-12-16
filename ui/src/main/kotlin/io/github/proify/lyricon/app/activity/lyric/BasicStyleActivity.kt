@@ -26,7 +26,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import io.github.proify.lyricon.app.R
-import io.github.proify.lyricon.app.bridge.AppBridge.LyricGesturePrefs
 import io.github.proify.lyricon.app.compose.AppToolBarListContainer
 import io.github.proify.lyricon.app.compose.IconActions
 import io.github.proify.lyricon.app.compose.preference.DoubleInputPreference
@@ -329,132 +328,10 @@ class BasicLyricStyleActivity : AbstractLyricActivity() {
                 }
             }
 
-            item(key = "gesture") {
-                SmallTitle(
-                    text = stringResource(R.string.section_gesture),
-                    insideMargin = PaddingValues(
-                        start = 26.dp,
-                        top = 16.dp,
-                        end = 26.dp,
-                        bottom = 10.dp
-                    )
-                )
-                Card(
-                    modifier = Modifier
-                        .padding(start = 16.dp, top = 0.dp, end = 16.dp)
-                        .fillMaxWidth(),
-                ) {
-
-                    var gestureEnabled by rememberBooleanPreference(
-                        preferences,
-                        LyricGesturePrefs.KEY_ENABLED,
-                        LyricGesturePrefs.DEFAULT_ENABLED
-                    )
-                    SwitchPreference(
-                        checked = gestureEnabled,
-                        onCheckedChange = { gestureEnabled = it },
-                        startAction = {
-                            IconActions(painterResource(R.drawable.ic_music_note))
-                        },
-                        title = stringResource(R.string.item_gesture_enable),
-                        summary = stringResource(R.string.item_gesture_summary),
-                    )
-
-                    var gestureHapticEnabled by rememberBooleanPreference(
-                        preferences,
-                        LyricGesturePrefs.KEY_HAPTIC,
-                        LyricGesturePrefs.DEFAULT_HAPTIC
-                    )
-                    SwitchPreference(
-                        checked = gestureHapticEnabled,
-                        onCheckedChange = { gestureHapticEnabled = it },
-                        startAction = {
-                            IconActions(painterResource(R.drawable.mobile_vibrate_fill1_24px))
-                        },
-                        title = stringResource(R.string.item_gesture_haptic),
-                        summary = stringResource(R.string.item_gesture_haptic_summary),
-                    )
-
-                    GestureActionSpinner(
-                        key = LyricGesturePrefs.KEY_SWIPE_LEFT,
-                        default = LyricGesturePrefs.DEFAULT_SWIPE_LEFT,
-                        title = stringResource(R.string.item_gesture_swipe_left),
-                        iconRes = R.drawable.ic_gesture_swipe_left
-                    )
-
-                    GestureActionSpinner(
-                        key = LyricGesturePrefs.KEY_SWIPE_RIGHT,
-                        default = LyricGesturePrefs.DEFAULT_SWIPE_RIGHT,
-                        title = stringResource(R.string.item_gesture_swipe_right),
-                        iconRes = R.drawable.ic_gesture_swipe_right
-                    )
-
-                    GestureActionSpinner(
-                        key = LyricGesturePrefs.KEY_TAP,
-                        default = LyricGesturePrefs.DEFAULT_TAP,
-                        title = stringResource(R.string.item_gesture_tap),
-                        iconRes = R.drawable.ic_gesture_tap
-                    )
-
-                    GestureActionSpinner(
-                        key = LyricGesturePrefs.KEY_LONG_PRESS,
-                        default = LyricGesturePrefs.DEFAULT_LONG_PRESS,
-                        title = stringResource(R.string.item_gesture_long_press),
-                        iconRes = R.drawable.ic_gesture_long_press
-                    )
-                }
-            }
-
             item("bottom_spacer") {
                 Spacer(Modifier.height(16.dp))
             }
         }
-    }
-
-    /**
-     * 手势动作选择器：一个手势对应一个 [OverlaySpinnerPreference]，
-     * 可选项为 [LyricGesturePrefs.ACTION_NONE] 等动作常量
-     */
-    @Composable
-    private fun GestureActionSpinner(
-        key: String,
-        default: Int,
-        title: String,
-        iconRes: Int
-    ) {
-        val optionActions = listOf(
-            LyricGesturePrefs.ACTION_NONE,
-            LyricGesturePrefs.ACTION_TOGGLE_PLAY,
-            LyricGesturePrefs.ACTION_PREVIOUS,
-            LyricGesturePrefs.ACTION_NEXT,
-        )
-
-        val optionItems = listOf(
-            DropdownItem(title = stringResource(R.string.option_gesture_none)),
-            DropdownItem(title = stringResource(R.string.option_gesture_toggle_play)),
-            DropdownItem(title = stringResource(R.string.option_gesture_previous)),
-            DropdownItem(title = stringResource(R.string.option_gesture_next)),
-        )
-
-        val current = preferences.getInt(key, default)
-        val selectedIndex = remember(current) {
-            mutableIntStateOf(optionActions.indexOf(current).coerceAtLeast(0))
-        }
-
-        OverlaySpinnerPreference(
-            startAction = {
-                IconActions(painterResource(iconRes))
-            },
-            title = title,
-            items = optionItems,
-            selectedIndex = selectedIndex.intValue,
-            onSelectedIndexChange = {
-                selectedIndex.intValue = it
-                preferences.editCommit {
-                    putInt(key, optionActions[it])
-                }
-            }
-        )
     }
 
     @Composable
@@ -576,49 +453,6 @@ class BasicLyricStyleActivity : AbstractLyricActivity() {
 
         SecondsInput()
         RegexInput()
-    }
-
-    @Suppress("unused")
-    @Composable
-    private fun ChineseConversionPreference() {
-        // 读取当前保存的模式，默认为 OFF (0)
-        val currentMode = preferences.getInt(
-            "lyric_style_base_chinese_conversion_mode",
-            BasicStyle.Defaults.CHINESE_CONVERSION_MODE
-        )
-
-        // 定义常量与 UI 索引的映射关系
-        val modeOptions = listOf(
-            BasicStyle.CHINESE_CONVERSION_OFF,
-            BasicStyle.CHINESE_CONVERSION_SIMPLIFIED,
-            BasicStyle.CHINESE_CONVERSION_TRADITIONAL
-        )
-
-        val selectedIndex = remember(currentMode) {
-            val index = modeOptions.indexOf(currentMode)
-            mutableIntStateOf(if (index != -1) index else 0)
-        }
-
-        val entries = listOf(
-            DropdownItem(title = stringResource(R.string.item_base_chinese_conv_off)),
-            DropdownItem(title = stringResource(R.string.item_base_chinese_conv_simplified)),
-            DropdownItem(title = stringResource(R.string.item_base_chinese_conv_traditional)),
-        )
-
-        OverlaySpinnerPreference(
-            startAction = {
-                IconActions(painterResource(R.drawable.translate_24px))
-            },
-            title = stringResource(R.string.item_base_chinese_conversion),
-            items = entries,
-            selectedIndex = selectedIndex.intValue,
-            onSelectedIndexChange = { index ->
-                selectedIndex.intValue = index
-                preferences.editCommit {
-                    putInt("lyric_style_base_chinese_conversion_mode", modeOptions[index])
-                }
-            }
-        )
     }
 
     @Preview(showBackground = true)

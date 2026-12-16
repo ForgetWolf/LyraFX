@@ -32,13 +32,8 @@ include(
     ":yoyo"
 )
 
-include(":lyric:bridge:localcentralapp")
-
 include(":lyric:view")
 include(":lyric:style")
-include(":lyric:viewAppTest")
 include(":lyric:statusbarlyric")
-
-include(":opencc-lite")
 
 rootProject.name = "lyricon"

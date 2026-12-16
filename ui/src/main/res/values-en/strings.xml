@@ -254,4 +254,7 @@
     <string name="item_visualizer_layer">Display layer</string>
     <string name="option_visualizer_background">Background</string>
     <string name="option_visualizer_foreground">Foreground</string>
+    <string name="item_visualizer_backend">Audio capture backend</string>
+    <string name="option_visualizer_backend_policy">AudioPolicy loopback (recommended)</string>
+    <string name="option_visualizer_backend_visualizer">Visualizer(0) global mix</string>
 </resources>

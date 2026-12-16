@@ -255,4 +255,7 @@
     <string name="item_visualizer_layer">顯示層級</string>
     <string name="option_visualizer_background">底層</string>
     <string name="option_visualizer_foreground">最頂層</string>
+    <string name="item_visualizer_backend">音訊擷取方式</string>
+    <string name="option_visualizer_backend_policy">AudioPolicy 迴環（推薦）</string>
+    <string name="option_visualizer_backend_visualizer">Visualizer(0) 全域混音</string>
 </resources>

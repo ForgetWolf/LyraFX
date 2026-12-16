@@ -260,4 +260,7 @@
     <string name="item_visualizer_layer">显示层级</string>
     <string name="option_visualizer_background">底层</string>
     <string name="option_visualizer_foreground">最顶层</string>
+    <string name="item_visualizer_backend">音频采集方式</string>
+    <string name="option_visualizer_backend_policy">AudioPolicy 回环（推荐）</string>
+    <string name="option_visualizer_backend_visualizer">Visualizer(0) 全局混音</string>
 </resources>

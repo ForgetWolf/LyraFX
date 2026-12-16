@@ -55,6 +55,19 @@ fun AudioVisualizerPreferences(preferences: SharedPreferences) {
             onClick = { dialog.value = true },
         )
     }
+    var backend by rememberIntPreference(
+        preferences, AudioVisualizerPrefs.KEY_CAPTURE_BACKEND, AudioVisualizerPrefs.BACKEND_AUDIO_POLICY
+    )
+    OverlaySpinnerPreference(
+        title = stringResource(R.string.item_visualizer_backend),
+        startAction = { IconActions(painterResource(R.drawable.ic_music_note)) },
+        items = listOf(
+            DropdownItem(title = stringResource(R.string.option_visualizer_backend_policy)),
+            DropdownItem(title = stringResource(R.string.option_visualizer_backend_visualizer)),
+        ),
+        selectedIndex = backend.coerceIn(0, 1),
+        onSelectedIndexChange = { backend = it },
+    )
     var layer by rememberIntPreference(
         preferences, AudioVisualizerPrefs.KEY_DISPLAY_LAYER, AudioVisualizerPrefs.LAYER_BACKGROUND
     )

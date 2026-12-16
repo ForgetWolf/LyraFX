@@ -11,8 +11,8 @@ import android.content.SharedPreferences
 import android.os.Looper
 import android.util.Log
 import io.github.proify.lyricon.app.bridge.AppBridge
-import io.github.proify.lyricon.app.bridge.AppBridge.LyricGesturePrefs
 import io.github.proify.lyricon.common.StateSharedPreferences
+import io.github.proify.lyricon.common.util.safe
 import io.github.proify.lyricon.lyric.style.BasicStyle
 import io.github.proify.lyricon.lyric.style.LyricStyle
 import io.github.proify.lyricon.lyric.style.PackageStyle
@@ -153,7 +153,7 @@ object LyricPrefs {
 
         Log.i(TAG, "remotePrefs: $name, $remotePrefs")
         return StateSharedPreferencesWrapper(
-            remotePrefs,
+            remotePrefs.safe(),
             globalSharedPreferenceChangeListener
         )
     }
@@ -218,31 +218,6 @@ object LyricPrefs {
             getPackageStyle(packageName)
         )
     }
-
-    /* ---------------- gesture control ---------------- */
-
-    /** 是否启用状态栏歌词手势控制 */
-    val gestureEnabled: Boolean
-        get() = baseStylePrefs.getBoolean(
-            LyricGesturePrefs.KEY_ENABLED,
-            LyricGesturePrefs.DEFAULT_ENABLED
-        )
-
-    /** 是否启用震动反馈(手势识别时震动) */
-    val gestureHapticEnabled: Boolean
-        get() = baseStylePrefs.getBoolean(
-            LyricGesturePrefs.KEY_HAPTIC,
-            LyricGesturePrefs.DEFAULT_HAPTIC
-        )
-
-    /**
-     * 读取指定手势对应的动作 ID,不存在或内容异常时返回 [default]
-     *
-     * @param key [LyricGesturePrefs.KEY_SWIPE_LEFT] 等手势偏好键
-     * @param default 默认动作 ID
-     */
-    fun gestureAction(key: String, default: Int): Int =
-        baseStylePrefs.getInt(key, default)
 
     /* ---------------- helper classes ---------------- */
 

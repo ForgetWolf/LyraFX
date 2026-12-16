@@ -10,6 +10,7 @@ import androidx.annotation.Keep
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface
 import io.github.proify.lyricon.common.PackageNames
+import io.github.proify.lyricon.xposed.hook.AudioPolicyPrivilegeHooker
 import io.github.proify.lyricon.xposed.hook.GeneralHooker
 import io.github.proify.lyricon.xposed.logger.YLog
 import io.github.proify.lyricon.xposed.systemui.SystemUIHooker
@@ -48,6 +49,7 @@ class ModuleEntry : XposedModule() {
     override fun onSystemServerStarting(param: XposedModuleInterface.SystemServerStartingParam) {
         super.onSystemServerStarting(param)
         YLog.info(TAG, "onSystemServerStarting: classLoader=${param.classLoader}")
+        AudioPolicyPrivilegeHooker.install(this, param.classLoader, systemServer = true)
     }
 
     override fun onModuleLoaded(param: XposedModuleInterface.ModuleLoadedParam) {
@@ -70,7 +72,10 @@ class ModuleEntry : XposedModule() {
 
         GeneralHooker.hook(this, param)
         when (packageName) {
-            PackageNames.SYSTEM_UI -> SystemUIHooker.hook(this, param)
+            PackageNames.SYSTEM_UI -> {
+                AudioPolicyPrivilegeHooker.install(this, param.classLoader, systemServer = false)
+                SystemUIHooker.hook(this, param)
+            }
         }
     }
 }

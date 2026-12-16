@@ -12,7 +12,7 @@ import java.util.concurrent.atomic.AtomicInteger
 internal class VisualizerCapture(
     private val onLevels: (FloatArray, Int) -> Unit,
     private val onReady: (Boolean) -> Unit,
-) {
+) : SpectrumCapture {
     private val main = Handler(Looper.getMainLooper())
     // Visualizer delivers capture callbacks to the constructing thread's Looper.
     private val workerThread = HandlerThread("LyraFX-Visualizer").apply { start() }
@@ -39,11 +39,11 @@ internal class VisualizerCapture(
         if (!closed && generation.get() == ticket) onLevels(delivery, count)
     }
 
-    fun setBarCount(count: Int) {
+    override fun setBarCount(count: Int) {
         barCount = AudioVisualizerPrefs.clampBarCount(count)
     }
 
-    fun start() {
+    override fun start(uid: Int) {
         if (closed) return
         val ticket = generation.incrementAndGet()
         worker.post {
@@ -55,6 +55,10 @@ internal class VisualizerCapture(
                 check(visualizer.setEnabled(false) == Visualizer.SUCCESS)
                 check(visualizer.setCaptureSize(Visualizer.getCaptureSizeRange()[1]) == Visualizer.SUCCESS)
                 check(visualizer.setScalingMode(Visualizer.SCALING_MODE_NORMALIZED) == Visualizer.SUCCESS)
+                val hasPeakMeter = runCatching {
+                    visualizer.setMeasurementMode(Visualizer.MEASUREMENT_MODE_PEAK_RMS) == Visualizer.SUCCESS
+                }.getOrDefault(false)
+                val measurement = Visualizer.MeasurementPeakRms()
                 val levels = FloatArray(AudioVisualizerPrefs.MAX_BAR_COUNT)
                 val bands = FftBands()
                 check(visualizer.setDataCaptureListener(object : Visualizer.OnDataCaptureListener {
@@ -62,7 +66,15 @@ internal class VisualizerCapture(
                     override fun onFftDataCapture(v: Visualizer, fft: ByteArray, rate: Int) {
                         if (generation.get() != ticket || fft.size < 4 || fft.size % 2 != 0) return
                         val count = barCount
-                        bands.project(fft, levels, count, rate)
+                        val silent = hasPeakMeter && runCatching {
+                            v.getMeasurementPeakRms(measurement) == Visualizer.SUCCESS &&
+                                measurement.mPeak < SILENCE_PEAK_MB
+                        }.getOrDefault(false)
+                        if (silent) {
+                            levels.fill(0f, 0, count)
+                        } else {
+                            bands.project(fft, levels, count, rate)
+                        }
                         synchronized(lock) {
                             if (generation.get() != ticket) return
                             levels.copyInto(latest, endIndex = count)
@@ -79,14 +91,14 @@ internal class VisualizerCapture(
                 if (generation.get() != ticket) releaseEffect()
                 else main.post { if (generation.get() == ticket && !closed) onReady(true) }
             } catch (error: Exception) {
-                releaseEffect()
-                YLog.error("AudioVisualizer", "Global FFT capture unavailable", error)
-                main.post { if (generation.get() == ticket && !closed) onReady(false) }
+                captureFailed(ticket, error)
+            } catch (error: LinkageError) {
+                captureFailed(ticket, error)
             }
         }
     }
 
-    fun stop() {
+    override fun stop() {
         if (closed) return
         generation.incrementAndGet()
         main.removeCallbacks(deliver)
@@ -94,11 +106,17 @@ internal class VisualizerCapture(
         worker.post { releaseEffect() }
     }
 
-    fun close() {
+    override fun close() {
         if (closed) return
         stop()
         closed = true
         workerThread.quitSafely() // queued release completes asynchronously
+    }
+
+    private fun captureFailed(ticket: Int, error: Throwable) {
+        releaseEffect()
+        YLog.error("AudioVisualizer", "Global FFT capture unavailable", error)
+        main.post { if (generation.get() == ticket && !closed) onReady(false) }
     }
 
     private fun releaseEffect() {
@@ -108,5 +126,10 @@ internal class VisualizerCapture(
             runCatching { current.setEnabled(false) }
             runCatching { current.release() }
         }
+    }
+
+    companion object {
+        // -60 dBFS: suppresses normalized mixer quantization noise when playback is offloaded.
+        private const val SILENCE_PEAK_MB = -6000
     }
 }

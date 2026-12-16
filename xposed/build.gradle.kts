@@ -58,7 +58,6 @@ dependencies {
     implementation(project(":lyric:view"))
     implementation(project(":lyric:style"))
     implementation(project(":lyric:statusbarlyric"))
-    implementation(project(":opencc-lite"))
 
     implementation(libs.lyricon.central)
 
@@ -67,7 +66,6 @@ dependencies {
 
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.androidx.core.ktx)
-    implementation(libs.okhttp)
 
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)

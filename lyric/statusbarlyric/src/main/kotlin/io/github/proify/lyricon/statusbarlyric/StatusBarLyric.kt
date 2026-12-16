@@ -14,7 +14,6 @@ import android.content.res.Configuration
 import android.os.Handler
 import android.util.Log
 import android.view.Gravity
-import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
@@ -30,8 +29,6 @@ import io.github.proify.lyricon.lyric.style.LogoStyle
 import io.github.proify.lyricon.lyric.style.LyricStyle
 import io.github.proify.lyricon.lyric.view.LayoutTransitionX
 import io.github.proify.lyricon.lyric.view.LyricPlayerView
-import io.github.proify.lyricon.statusbarlyric.gesture.GestureType
-import io.github.proify.lyricon.statusbarlyric.gesture.LyricTouchController
 import io.github.proify.lyricon.statusbarlyric.logo.LyricLogoView
 
 /**
@@ -40,7 +37,7 @@ import io.github.proify.lyricon.statusbarlyric.logo.LyricLogoView
  * 只做编排，不实现细节：
  * - 布局：[LyricLogoView] + [LyricTextView] 的组装、容器宽高与 Logo 位置
  * - 状态：播放状态、歌词内容、休眠、禁用隐藏 -> 可见性判定
- * - 协作：手势识别委托给 [LyricTouchController]，超时隐藏委托给 [LyricTimeoutController]
+ * - 协作：超时隐藏委托给 [LyricTimeoutController]
  *
  * 线程约束：所有公开方法都必须在主线程调用（由宿主 `LyricViewController` 保证），
  * 内部计时统一使用主线程 [Handler]。
@@ -88,8 +85,6 @@ class StatusBarLyric(
     }
 
     // --- 协作组件 ---
-
-    private val touchController = LyricTouchController(this)
 
     /** 主线程调度器，超时计时与延迟任务共用。 */
     private val mainHandler: Handler = Handler(context.mainLooper)
@@ -146,34 +141,6 @@ class StatusBarLyric(
                 pendingSleepPosition = null
                 textView.setAnimationsPaused(false)
             }
-        }
-
-    // --- 手势转发（宿主直接读写这些属性，实现委托给控制器） ---
-
-    /**
-     * 是否启用手势识别。
-     *
-     * 关闭时回退到 [View] 默认触摸行为（此时可通过
-     * [setOnClickListener] 委托单击，保持旧版行为）。
-     */
-    var gestureEnabled: Boolean
-        get() = touchController.isGestureEnabled
-        set(value) {
-            touchController.isGestureEnabled = value
-        }
-
-    /** 是否启用震动反馈（手势识别成功时触发），由上层控制器按偏好配置。 */
-    var hapticEnabled: Boolean
-        get() = touchController.isHapticEnabled
-        set(value) {
-            touchController.isHapticEnabled = value
-        }
-
-    /** 手势回调，在主线程派发，仅 [gestureEnabled] 为 true 时触发。 */
-    var gestureListener: ((GestureType) -> Unit)?
-        get() = touchController.gestureListener
-        set(value) {
-            touchController.gestureListener = value
         }
 
     // --- 运行时状态 ---
@@ -457,19 +424,10 @@ class StatusBarLyric(
         logoView.isOplusCapsuleShowing = visible
     }
 
-    // --- 触摸事件 ---
-
-    override fun onTouchEvent(event: MotionEvent): Boolean {
-        // 手势关闭：不消费任何触摸事件，避免拦截状态栏下拉/边缘手势
-        if (!touchController.isGestureEnabled) return false
-        return touchController.onTouchEvent(event)
-    }
-
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
         // 释放计时任务与动画：detach 后不应再回调修改可见性，也不应持有已移除的 View
         timeoutController.release()
-        touchController.cancelRunningAnimation()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration?) {
