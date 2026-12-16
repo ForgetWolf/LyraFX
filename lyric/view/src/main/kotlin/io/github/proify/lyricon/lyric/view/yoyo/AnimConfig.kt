@@ -3,7 +3,6 @@ package io.github.proify.lyricon.lyric.view.yoyo
 import android.view.animation.Interpolator
 import com.daimajia.androidanimations.library.BaseViewAnimator
 import com.daimajia.androidanimations.library.Techniques
-import io.github.proify.lyricon.lyric.view.yoyo.anim.MyTechniques
 
 /**
  * 动画配置参数类
@@ -24,9 +23,4 @@ data class AnimConfig(
         interpolator
     )
 
-    constructor(
-        tech: MyTechniques,
-        duration: Long,
-        interpolator: Interpolator
-    ) : this(tech.getAnimator(), duration, interpolator)
 }

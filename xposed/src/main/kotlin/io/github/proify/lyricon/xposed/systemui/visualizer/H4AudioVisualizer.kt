@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.SharedPreferences
-import android.graphics.Color
 import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.PlaybackState
@@ -21,7 +20,7 @@ import io.github.proify.lyricon.lyric.style.AudioVisualizerPrefs
 import io.github.proify.lyricon.lyric.style.BasicStyle
 import io.github.proify.lyricon.xposed.logger.YLog
 import io.github.proify.lyricon.xposed.systemui.lyric.LyricPrefs
-import io.github.proify.lyricon.xposed.systemui.util.CoverColorExtractor
+import io.github.proify.lyricon.xposed.systemui.util.SpectrumArtworkPalette
 import io.github.proify.lyricon.xposed.systemui.util.SystemUIMediaUtils
 import java.lang.reflect.Proxy
 import java.lang.reflect.Field
@@ -181,7 +180,7 @@ object H4AudioVisualizer {
             override fun onMetadataCleared(controller: MediaController) {
                 if (controller.sessionToken == coverToken) {
                     coverMetadata = null
-                    invalidateCover()
+                    invalidateCover(clearColor = true)
                 }
                 schedule()
             }
@@ -327,14 +326,32 @@ object H4AudioVisualizer {
                 if (window.indexOfChild(spectrum) != window.childCount - 1) window.bringChildToFront(spectrum)
             } else {
                 spectrum.translationZ = 0f
-                val id = context.resources.getIdentifier("scrim_behind", "id", context.packageName)
-                val background = if (id != 0) window.findViewById<View>(id) else null
-                var target = 0
-                if (background?.parent === window) {
+                fun directChild(name: String): View? {
+                    val id = context.resources.getIdentifier(name, "id", context.packageName)
+                    if (id == 0) return null
                     for (i in 0 until window.childCount) {
                         val child = window.getChildAt(i)
-                        if (child === background) { target++; break }
-                        if (child !== spectrum) target++
+                        if (child !== spectrum && child.id == id) return child
+                    }
+                    return null
+                }
+                // Backgrounds also exist inside notification_panel. Draw above that panel,
+                // but below the separate clock, notification and bouncer content roots.
+                val content = directChild("keyguard_root_view")
+                    ?: directChild("shared_notification_container")
+                val anchor = content ?: directChild("notification_panel")
+                    ?: panel.takeIf { it.parent === window }
+                val insertAfter = content == null
+                var target = 0
+                if (anchor != null) {
+                    for (i in 0 until window.childCount) {
+                        val child = window.getChildAt(i)
+                        if (child === spectrum) continue
+                        if (child === anchor) {
+                            if (insertAfter) target++
+                            break
+                        }
+                        target++
                     }
                 }
                 if (window.indexOfChild(spectrum) != target) {
@@ -346,11 +363,13 @@ object H4AudioVisualizer {
 
         private fun monetColor(): Int = context.getColor(android.R.color.system_accent1_200)
 
-        private fun invalidateCover() {
+        private fun invalidateCover(clearColor: Boolean = false) {
             colorTicket++
             paletteTask?.cancel(false)
             coverDirty = true
-            coverColor = null
+            // Keep the last artwork color until the replacement task has a real result.
+            // Explicit metadata clearing still falls back to Monet immediately on update.
+            if (clearColor) coverColor = null
         }
 
         private fun updateColor(controller: MediaController) {
@@ -377,13 +396,7 @@ object H4AudioVisualizer {
                     val bitmap = metadata?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
                         ?: metadata?.getBitmap(MediaMetadata.METADATA_KEY_ART)
                         ?: metadata?.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
-                    val dominant = bitmap?.let { CoverColorExtractor.dominantColorOrNull(it) }
-                    dominant?.let {
-                        val hsv = FloatArray(3)
-                        Color.colorToHSV(it, hsv)
-                        hsv[2] = maxOf(hsv[2], 0.8f)
-                        Color.HSVToColor(hsv)
-                    }
+                    bitmap?.let { SpectrumArtworkPalette.color(it) }
                 }.getOrNull()
                 main.post {
                     if (!closed && ticket == colorTicket) {

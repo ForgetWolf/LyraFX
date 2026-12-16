@@ -5,6 +5,8 @@ plugins {
     id("com.mikepenz.aboutlibraries.plugin.android")
 }
 
+val colorTestBuild = providers.gradleProperty("visualizerColorTest").orNull?.toBoolean() == true
+
 configure<ApplicationExtension> {
     namespace = rootProject.extra["appPackageName"] as String
 
@@ -34,7 +36,8 @@ configure<ApplicationExtension> {
         minSdk = rootProject.extra["minSdkVersion"] as Int
         targetSdk = rootProject.extra["targetSdkVersion"] as Int
         versionCode = rootProject.extra["appVersionCode"] as Int
-        versionName = rootProject.extra["appVersionName"] as String
+        versionName = (rootProject.extra["appVersionName"] as String) + if (colorTestBuild) "-colortest" else ""
+        if (colorTestBuild) resValue("string", "app_name", "词幕 ColorTest")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -73,6 +76,7 @@ configure<ApplicationExtension> {
 
     buildFeatures {
         buildConfig = true
+        resValues = true
     }
 
     splits {

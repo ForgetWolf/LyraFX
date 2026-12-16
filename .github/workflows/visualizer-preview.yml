@@ -44,3 +44,22 @@ jobs:
           name: visualizer-unit-tests
           path: xposed/build/reports/tests/testDebugUnitTest/
           if-no-files-found: ignore
+      - name: Test and build ColorTest APK
+        id: colortest
+        shell: bash
+        run: |
+          rm -f lyricon/build/outputs/apk/debug/*.apk
+          ./gradlew :xposed:testDebugUnitTest :lyricon:assembleDebug -PuseDebugSigning=true -PvisualizerColorTest=true --stacktrace
+      - name: Upload ColorTest APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: h4-visualizer-colortest
+          path: lyricon/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+      - name: Upload ColorTest unit test results
+        if: always() && steps.colortest.outcome != 'skipped'
+        uses: actions/upload-artifact@v4
+        with:
+          name: visualizer-colortest-unit-tests
+          path: xposed/build/reports/tests/testDebugUnitTest/
+          if-no-files-found: ignore

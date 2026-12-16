@@ -23,10 +23,6 @@ object AppBackup {
 
     private const val TAG = "AppBackup"
 
-    private val BLACKLIST_KEYS = listOf<String>(
-        "ai_configs"
-    )
-
     fun export(outputStream: OutputStream): Boolean {
         val map = collectAllPrefs()
 
@@ -84,8 +80,6 @@ object AppBackup {
     private fun entriesToJsonObject(entries: Map<String, *>): JSONObject {
         val jo = JSONObject()
         entries.forEach { (k, v) ->
-            if (k in BLACKLIST_KEYS) return@forEach
-
             when (v) {
                 is Set<*> -> jo.put(k, JSONArray(v))
                 else -> jo.put(k, v)
@@ -118,8 +112,6 @@ object AppBackup {
             val keys = json.keys()
             while (keys.hasNext()) {
                 val key = keys.next()
-                if (key in BLACKLIST_KEYS) continue
-
                 when (val v = json.opt(key)) {
                     is Boolean -> putBoolean(key, v)
                     is String -> putString(key, v)

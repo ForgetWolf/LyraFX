@@ -134,7 +134,7 @@ fun AnimPage(
                     keys.forEach { key ->
                         CheckboxPreference(
                             title = YoYoTranslates.getLabel(context, key),
-                            checked = selectedId == key,
+                            checked = (selectedId?.takeIf { it in registry } ?: AnimStyle.Defaults.ID) == key,
                             onCheckedChange = {
                                 selectedId = key
                             }

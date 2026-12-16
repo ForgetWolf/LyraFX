@@ -6,6 +6,9 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
+// Select exactly one palette implementation; regular APKs do not contain the experiment.
+val colorTestBuild = providers.gradleProperty("visualizerColorTest").orNull?.toBoolean() == true
+
 configure<LibraryExtension> {
     namespace = "io.github.proify.lyricon.xposed"
     compileSdk {
@@ -33,6 +36,10 @@ configure<LibraryExtension> {
                 "proguard-rules.pro"
             )
         }
+    }
+    sourceSets {
+        getByName("main").java.srcDir(if (colorTestBuild) "src/colortest/kotlin" else "src/regular/kotlin")
+        if (colorTestBuild) getByName("test").java.srcDir("src/colortestTest/kotlin")
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

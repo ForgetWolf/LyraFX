@@ -43,31 +43,36 @@ internal object CoverColorExtractor {
      * 像素级占优色统计：缩小到 ~24x24 采样求平均，归一到完整 alpha。
      */
     internal fun dominantColorOrNull(src: Bitmap): Int? {
+        val pixels = samplePixelsOrNull(src) ?: return null
+        var r = 0L
+        var g = 0L
+        var b = 0L
+        var n = 0L
+        for (pixel in pixels) {
+            if ((pixel ushr 24) < MIN_ALPHA) continue
+            r += (pixel ushr 16) and 0xFF
+            g += (pixel ushr 8) and 0xFF
+            b += pixel and 0xFF
+            n++
+        }
+        return if (n == 0L) null else Color.rgb((r / n).toInt(), (g / n).toInt(), (b / n).toInt())
+    }
+
+    /** Shared worker-only bitmap conversion; only owned copies are recycled. */
+    internal fun samplePixelsOrNull(src: Bitmap): IntArray? {
         var snapshot: Bitmap? = null
         var thumbnail: Bitmap? = null
         return try {
             if (src.isRecycled || src.width <= 0 || src.height <= 0) return null
-            // Snapshot and HARDWARE readback run on the caller's background worker.
             val copy = src.copy(Bitmap.Config.ARGB_8888, false) ?: return null
             snapshot = copy
             val small = copy.scale(SAMPLE_SIZE, SAMPLE_SIZE)
             thumbnail = small
-            val pixels = IntArray(SAMPLE_SIZE * SAMPLE_SIZE)
-            small.getPixels(pixels, 0, SAMPLE_SIZE, 0, 0, SAMPLE_SIZE, SAMPLE_SIZE)
-            var r = 0L
-            var g = 0L
-            var b = 0L
-            var n = 0L
-            for (pixel in pixels) {
-                if ((pixel ushr 24) < MIN_ALPHA) continue
-                r += (pixel ushr 16) and 0xFF
-                g += (pixel ushr 8) and 0xFF
-                b += pixel and 0xFF
-                n++
+            IntArray(SAMPLE_SIZE * SAMPLE_SIZE).also {
+                small.getPixels(it, 0, SAMPLE_SIZE, 0, 0, SAMPLE_SIZE, SAMPLE_SIZE)
             }
-            if (n == 0L) null else Color.rgb((r / n).toInt(), (g / n).toInt(), (b / n).toInt())
         } catch (_: Exception) {
-            YLog.warning(TAG, "dominantColor failed")
+            YLog.warning(TAG, "cover sampling failed")
             null
         } finally {
             if (thumbnail !== snapshot) thumbnail?.recycle()
