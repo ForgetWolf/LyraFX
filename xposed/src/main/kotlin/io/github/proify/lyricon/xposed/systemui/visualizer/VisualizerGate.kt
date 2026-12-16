@@ -1,0 +1,18 @@
+package io.github.proify.lyricon.xposed.systemui.visualizer
+
+/** Independent of host classes so transition precedence can be checked on the JVM. */
+internal data class VisualizerGate(
+    val enabled: Boolean,
+    val attached: Boolean,
+    val awake: Boolean,
+    val dozing: Boolean,
+    val keyguard: Boolean,
+    val blocked: Boolean,
+    val notificationVisible: Boolean,
+    val controlCenterVisible: Boolean,
+    val playing: Boolean,
+) {
+    val capture: Boolean
+        get() = enabled && attached && awake && !dozing && !blocked &&
+            !controlCenterVisible && (keyguard || notificationVisible) && playing
+}
