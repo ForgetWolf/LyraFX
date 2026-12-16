@@ -73,7 +73,7 @@ class ModuleEntry : XposedModule() {
         GeneralHooker.hook(this, param)
         when (packageName) {
             PackageNames.SYSTEM_UI -> {
-                AudioPolicyPrivilegeHooker.install(this, param.classLoader, systemServer = false)
+                AudioPolicyPrivilegeHooker.install(this, param.defaultClassLoader, systemServer = false)
                 SystemUIHooker.hook(this, param)
             }
         }

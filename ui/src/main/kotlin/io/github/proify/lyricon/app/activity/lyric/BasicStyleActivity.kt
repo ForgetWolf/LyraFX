@@ -269,7 +269,6 @@ class BasicLyricStyleActivity : AbstractLyricActivity() {
                         }
                     )
 
-                    ChineseConversionPreference()
                 }
             }
 
