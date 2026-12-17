@@ -62,6 +62,23 @@ object LyricViewController : ActivePlayerListener,
     var currentSong: Song? = null
         private set
 
+    private var currentProvider: ProviderInfo? = null
+    private var currentText: String? = null
+    private var isTextMode = false
+
+    /** Restore data which may have arrived before this status bar was created. Main thread only. */
+    fun restoreController(controller: StatusBarViewController) {
+        resetViewForNewPlayer(controller, currentProvider)
+        controller.lyricView.apply {
+            if (isTextMode) setText(currentText) else setSong(currentSong)
+            refreshTranslationVisibility(this)
+            updateDisplayTranslation(displayRoma = isDisplayRoma)
+            setPlaying(LyricViewController.isPlaying)
+            seekTo(currentLogicPosition)
+        }
+        LyricDiagnostics.record("restoredController")
+    }
+
     /** 用于处理 UI 刷新任务的 Handler */
     private val mainHandler by lazy { Handler(MAIN_LOOPER) }
 
@@ -93,6 +110,8 @@ object LyricViewController : ActivePlayerListener,
     override fun onSongChanged(song: Song?) {
         YLog.info(TAG, "onSongChanged: $song")
         this.currentSong = song
+        currentText = null
+        isTextMode = false
 
         updateAllControllers {
             lyricView.setSong(song)
@@ -123,7 +142,13 @@ object LyricViewController : ActivePlayerListener,
     override fun onActiveProviderChanged(providerInfo: ProviderInfo?) {
         YLog.info(TAG, "onActiveProviderChanged: $providerInfo")
 
+        currentProvider = providerInfo
+        currentSong = null
+        currentText = null
+        isTextMode = false
+        currentLogicPosition = 0
         this.activePackage = providerInfo?.playerPackageName.orEmpty()
+        LyricDiagnostics.record("activeProviderChanged")
         LyricPrefs.activePackageName = this.activePackage
 
         updateAllControllers {
@@ -136,7 +161,9 @@ object LyricViewController : ActivePlayerListener,
      * @param isPlaying 播放状态
      */
     override fun onPlaybackStateChanged(isPlaying: Boolean) {
-        if (this.isPlaying == isPlaying) return
+        // A provider reset or newly created view may differ from the cached global state.
+        // Each view deduplicates setPlaying against its own state.
+        LyricDiagnostics.record(if (isPlaying) "playing" else "paused")
         YLog.info(TAG, "onPlaybackStateChanged: $isPlaying")
 
         this.isPlaying = isPlaying
@@ -167,6 +194,8 @@ object LyricViewController : ActivePlayerListener,
      * @param text 歌词文本内容
      */
     override fun onReceiveText(text: String?) {
+        currentText = text
+        isTextMode = true
         YLog.info(TAG, "onReceiveText: $text")
         updateAllControllers { lyricView.setText(text) }
     }

@@ -103,6 +103,10 @@ class StatusBarLyric(
     /** 播放状态变化回调，供上层同步控制面板等 UI。 */
     var onPlayingChanged: ((Boolean) -> Unit)? = null
 
+    /** Optional diagnostic observer; contains state flags only, never lyric text. */
+    var onVisibilityStateChanged: ((Map<String, Boolean>) -> Unit)? = null
+    private var lastVisibilityState: Map<String, Boolean>? = null
+
     /**
      * 是否因上层禁用策略而隐藏歌词。
      *
@@ -308,6 +312,21 @@ class StatusBarLyric(
      * 任一判据变化后都应调用本方法。
      */
     fun updateVisibility() {
+        onVisibilityStateChanged?.let { observer ->
+            val state = mapOf(
+                "playing" to isPlaying,
+                "lockScreenHidden" to isHideOnLockScreen(),
+                "visibleContent" to textView.hasVisibleLyricContent(),
+                "timedOut" to timeoutController.isTimedOut,
+                "disabled" to isHiddenByDisabled,
+                "sleeping" to isSleepMode,
+                "transitioning" to textView.isTransitioning
+            )
+            if (state != lastVisibilityState) {
+                lastVisibilityState = state
+                observer(state)
+            }
+        }
         val shouldShow = isPlaying &&
                 !isHideOnLockScreen() &&
                 textView.hasVisibleLyricContent() &&

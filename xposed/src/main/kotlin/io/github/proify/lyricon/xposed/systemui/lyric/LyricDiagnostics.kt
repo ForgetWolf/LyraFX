@@ -26,13 +26,15 @@ internal object LyricDiagnostics {
         record("initialized")
     }
 
-    fun record(event: String, lines: Int = -1, error: Throwable? = null) {
+    fun record(event: String, lines: Int = -1, error: Throwable? = null,
+               state: Map<String, Boolean>? = null) {
         if (!BuildConfig.DEBUG) return
         synchronized(lock) {
             if (file == null) return
             counts[event] = (counts[event] ?: 0) + 1
             if (lines >= 0) details["${event}Lines"] = lines
             if (error != null) details["lastError"] = error.javaClass.name
+            if (state != null) details["viewState"] = JSONObject(state)
             latest = JSONObject().put("pid", android.os.Process.myPid())
                 .put("updatedAt", System.currentTimeMillis()).put("lastEvent", event)
                 .put("counts", JSONObject(counts.toMap()))

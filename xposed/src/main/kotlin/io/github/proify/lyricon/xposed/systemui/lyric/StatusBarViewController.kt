@@ -16,6 +16,7 @@ import android.widget.TextView
 import androidx.core.graphics.toColorInt
 import androidx.core.view.doOnAttach
 import androidx.core.view.isVisible
+import io.github.proify.lyricon.xposed.BuildConfig
 import io.github.proify.common.android.extensions.crc32
 import io.github.proify.common.android.extensions.dp
 import io.github.proify.common.android.extensions.isLandScape
@@ -86,6 +87,11 @@ class StatusBarViewController(
         lyricView.addOnAttachStateChangeListener(lyricAttachListener)
         ScreenStateMonitor.addListener(this)
         lyricView.onPlayingChanged = { _ -> }
+        if (BuildConfig.DEBUG) {
+            lyricView.onVisibilityStateChanged = { state ->
+                LyricDiagnostics.record("viewState", state = state)
+            }
+        }
 
         StatusBarColorMonitor.bindStatusBar(statusBarView)
         colorMonitorView = getClockView()
@@ -93,6 +99,7 @@ class StatusBarViewController(
         StatusBarColorMonitor.addListener(colorChangeListener)
 
         statusBarView.doOnAttach { checkLyricViewExists() }
+        LyricViewController.restoreController(this)
         YLog.info(tag = TAG, "Lyric view created for $statusBarView")
     }
 
@@ -102,6 +109,7 @@ class StatusBarViewController(
         lyricView.removeOnAttachStateChangeListener(lyricAttachListener)
         ScreenStateMonitor.removeListener(this)
         lyricView.onPlayingChanged = null
+        lyricView.onVisibilityStateChanged = null
         StatusBarColorMonitor.removeListener(colorChangeListener)
         colorMonitorView?.let { StatusBarColorMonitor.unbindClockView(it) }
         colorMonitorView = null
