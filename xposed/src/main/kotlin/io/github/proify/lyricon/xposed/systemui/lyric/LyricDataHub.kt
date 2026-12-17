@@ -32,7 +32,6 @@ object LyricDataHub : ActivePlayerListener {
 
     /** 状态版本号，用于在异步恢复后校验数据是否已过时 */
     private val versionCounter = AtomicInteger(0)
-    private val textReceipts = AtomicInteger(0)
 
     /** 缓存当前的原始歌曲，用于配置变更时重走流程 */
     private var cachedRawSong: Song? = null
@@ -80,7 +79,6 @@ object LyricDataHub : ActivePlayerListener {
             } catch (e: CancellationException) {
                 Log.d(TAG, "Pipeline $currentVersion cancelled. $e")
             } catch (e: Exception) {
-                LyricDiagnostics.record("pipelineError", error = e)
                 Log.e(TAG, "Pipeline $currentVersion error", e)
             }
         }
@@ -106,7 +104,6 @@ object LyricDataHub : ActivePlayerListener {
     // --- ActivePlayerListener 触发点 ---
 
     override fun onSongChanged(song: Song?) {
-        LyricDiagnostics.record(if (song == null) "receivedNullSong" else "receivedSong", song?.lyrics?.size ?: 0)
         this.cachedRawSong = song?.deepCopy()
         runProcessingPipeline(song)
     }
@@ -122,16 +119,11 @@ object LyricDataHub : ActivePlayerListener {
         lastDispatchSongId = hashCode
 
         listeners.forEach { it.onSongChanged(normalize) }
-        LyricDiagnostics.record("dispatchedSong", normalize?.lyrics?.size ?: 0)
     }
 
     // --- 纯状态透传 (不涉及加工) ---
 
     override fun onReceiveText(text: String?) {
-        // First nonempty text receipt also covers providers that never send structured Song lyrics.
-        if (!text.isNullOrEmpty() && textReceipts.incrementAndGet() == 1) {
-            LyricDiagnostics.record("receivedText")
-        }
         listeners.forEach { it.onReceiveText(text) }
     }
 

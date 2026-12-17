@@ -6,13 +6,9 @@ import android.media.session.PlaybackState
 import android.os.SystemClock
 import io.github.proify.lyricon.xposed.systemui.util.SystemUIMediaUtils
 
-/** Reconcile provider state against the same player's system session. All state is main-thread owned. */
+/** System session owns playback and position; the provider supplies lyrics only. Main thread only. */
 internal object LyricPlaybackSync : SystemUIMediaUtils.MediaControllerCallback {
     private var initialized = false
-    private var providerPlaying = false
-    @Volatile var usesSessionPosition = false
-        private set
-    private var lastSource: String? = null
     private val handler get() = StatusBarViewManager.mainHandler
     private val ticker = Runnable { refresh() }
 
@@ -23,46 +19,30 @@ internal object LyricPlaybackSync : SystemUIMediaUtils.MediaControllerCallback {
         refresh()
     }
 
-    fun onProviderState(playing: Boolean) = StatusBarViewManager.runOnMainThread {
-        providerPlaying = playing
-        refresh()
-    }
-
     fun onProviderChanged() = StatusBarViewManager.runOnMainThread {
-        providerPlaying = false
-        refresh()
+        refresh(seek = true)
     }
 
-    private fun refresh() {
+    private fun refresh(seek: Boolean = false) {
         handler.removeCallbacks(ticker)
         val pkg = LyricViewController.activePackage.takeIf { it.isNotBlank() }
         val state = pkg?.let { SystemUIMediaUtils.getController(it)?.playbackState }
-        val systemPlaying = sessionPlaying(state?.state)
-        val playing = systemPlaying ?: providerPlaying
-        usesSessionPosition = systemPlaying == true && !providerPlaying
-        val source = if (systemPlaying == null) "provider" else "mediaSession"
-        if (source != lastSource) {
-            lastSource = source
-            LyricDiagnostics.record("playbackSource_$source")
-        }
+        val playing = sessionPlaying(state?.state)
         LyricViewController.applyPlaybackState(playing)
-        if (usesSessionPosition && state != null) {
+        if (state != null) {
             if (state.position >= 0) {
                 LyricViewController.applyPosition(estimatePosition(
                     state.position, state.lastPositionUpdateTime,
-                    state.playbackSpeed, SystemClock.elapsedRealtime()
-                ))
+                    if (playing) state.playbackSpeed else 0f, SystemClock.elapsedRealtime()
+                ), seek = seek)
             }
-            handler.postDelayed(ticker, 100L)
+            if (playing) handler.postDelayed(ticker, 100L)
+        } else {
+            LyricViewController.applyPosition(0L, seek = true)
         }
     }
 
-    internal fun sessionPlaying(state: Int?): Boolean? = when (state) {
-            PlaybackState.STATE_PLAYING -> true
-            PlaybackState.STATE_PAUSED, PlaybackState.STATE_STOPPED,
-            PlaybackState.STATE_NONE, PlaybackState.STATE_ERROR -> false
-            else -> null
-    }
+    internal fun sessionPlaying(state: Int?): Boolean = state == PlaybackState.STATE_PLAYING
 
     internal fun estimatePosition(position: Long, updatedAt: Long, speed: Float, now: Long): Long {
         val elapsed = if (updatedAt > 0) (now - updatedAt).coerceAtLeast(0L) else 0L
@@ -71,6 +51,6 @@ internal object LyricPlaybackSync : SystemUIMediaUtils.MediaControllerCallback {
 
     override fun onSessionsChanged() = refresh()
     override fun onMediaChanged(controller: MediaController, metadata: MediaMetadata) = refresh()
-    override fun onPlaybackStateChanged(controller: MediaController, state: PlaybackState) = refresh()
+    override fun onPlaybackStateChanged(controller: MediaController, state: PlaybackState) = refresh(seek = true)
     override fun onSessionDestroyed(controller: MediaController) = refresh()
 }

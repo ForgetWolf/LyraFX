@@ -33,7 +33,7 @@ import java.util.concurrent.ConcurrentHashMap
  */
 object LyriconBridge {
 
-    private const val ACTION_IPC = "io.github.proify.lyricon.app.ACTION_IPC_ROUTER"
+    private const val ACTION_IPC = "com.forgetwolf.lyrafx.ACTION_IPC_ROUTER"
     private const val EXTRA_KEY = "key"
     private const val EXTRA_PAYLOAD = "payload"
     private const val EXTRA_CALLBACK = "callback"

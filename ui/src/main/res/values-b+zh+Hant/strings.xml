@@ -5,7 +5,7 @@
   -->
 
 <resources>
-    <string name="app_name">詞幕</string>
+    <string name="app_name">LyraFX</string>
     <string name="app_description">為狀態列加入即時歌詞功能</string>
     <string name="action_confirm">確定</string>
     <string name="action_save">儲存</string>

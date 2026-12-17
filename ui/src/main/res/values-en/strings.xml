@@ -5,7 +5,7 @@
   -->
 
 <resources>
-    <string name="app_name">Lyricon</string>
+    <string name="app_name">LyraFX</string>
     <string name="app_description">Adds live lyrics to the status bar</string>
     <string name="action_confirm">Confirm</string>
     <string name="action_save">Save</string>

@@ -10,9 +10,9 @@ plugins {
     id("com.mikepenz.aboutlibraries.plugin.android") version "15.3.0" apply false
 }
 
-extra["appPackageName"] = "io.github.proify.lyricon"
-extra["appVersionCode"] = 52
-extra["appVersionName"] = "1.0.50.nightly.20261128"
+extra["appPackageName"] = "com.forgetwolf.lyrafx"
+extra["appVersionCode"] = 1
+extra["appVersionName"] = "0.1.Beta"
 extra["compileSdkVersion"] = 37
 extra["targetSdkVersion"] = 37
 extra["minSdkVersion"] = 29

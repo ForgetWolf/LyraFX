@@ -30,7 +30,6 @@ import io.github.proify.lyricon.xposed.systemui.hook.StatusBarDisableHooker
 import io.github.proify.lyricon.xposed.systemui.hook.StatusBarViewResolver
 import io.github.proify.lyricon.xposed.systemui.hook.ViewVisibilityTracker
 import io.github.proify.lyricon.xposed.systemui.lyric.LyricDataHub
-import io.github.proify.lyricon.xposed.systemui.lyric.LyricDiagnostics
 import io.github.proify.lyricon.xposed.systemui.lyric.LyricPlaybackSync
 import io.github.proify.lyricon.xposed.systemui.lyric.LyricViewController
 import io.github.proify.lyricon.xposed.systemui.lyric.LyricPrefs
@@ -147,7 +146,6 @@ object SystemUIHooker : PackageHooker() {
         ViewVisibilityTracker.initialize(module, classLoader)
         initDataChannel()
 
-        LyricDiagnostics.initialize(context)
         LyricViewController.initialize()
         initLyriconService()
 
@@ -194,22 +192,18 @@ object SystemUIHooker : PackageHooker() {
 
         subscriber.addConnectionListener(object : ConnectionListener {
             override fun onConnected(subscriber: LyriconSubscriber) {
-                LyricDiagnostics.record("connected")
                 YLog.info(TAG, "lyriconSubscriber onConnected")
             }
 
             override fun onReconnected(subscriber: LyriconSubscriber) {
-                LyricDiagnostics.record("reconnected")
                 YLog.info(TAG, "lyriconSubscriber onReconnected")
             }
 
             override fun onDisconnected(subscriber: LyriconSubscriber) {
-                LyricDiagnostics.record("disconnected")
                 YLog.info(TAG, "lyriconSubscriber onDisconnected")
             }
 
             override fun onConnectTimeout(subscriber: LyriconSubscriber) {
-                LyricDiagnostics.record("connectTimeout")
                 YLog.info(TAG, "lyriconSubscriber onConnectTimeout")
             }
 

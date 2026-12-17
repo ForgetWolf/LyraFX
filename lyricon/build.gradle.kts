@@ -37,7 +37,7 @@ configure<ApplicationExtension> {
         targetSdk = rootProject.extra["targetSdkVersion"] as Int
         versionCode = rootProject.extra["appVersionCode"] as Int
         versionName = (rootProject.extra["appVersionName"] as String) + if (colorTestBuild) "-colortest" else ""
-        if (colorTestBuild) resValue("string", "app_name", "词幕 ColorTest")
+        if (colorTestBuild) resValue("string", "app_name", "LyraFX ColorTest")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

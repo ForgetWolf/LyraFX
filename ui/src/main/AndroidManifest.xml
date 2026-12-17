@@ -13,7 +13,7 @@
     </queries>
 
     <application
-        android:name=".LyriconApp"
+        android:name="io.github.proify.lyricon.app.LyriconApp"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher"
@@ -22,7 +22,7 @@
         android:theme="@style/Theme.DayNight">
 
         <activity
-            android:name=".activity.MainActivity"
+            android:name="io.github.proify.lyricon.app.activity.MainActivity"
             android:exported="true"
             android:theme="@style/Theme.SplashScreen">
             <intent-filter>
@@ -33,35 +33,35 @@
         </activity>
 
         <activity
-            android:name=".activity.AboutActivity"
+            android:name="io.github.proify.lyricon.app.activity.AboutActivity"
             android:label="@string/activity_about" />
 
         <activity
-            android:name=".activity.SettingsActivity"
+            android:name="io.github.proify.lyricon.app.activity.SettingsActivity"
             android:label="@string/activity_settings" />
 
         <activity
-            android:name=".activity.LicensesActivity"
+            android:name="io.github.proify.lyricon.app.activity.LicensesActivity"
             android:label="@string/activity_open_source_licenses" />
 
         <activity
-            android:name=".activity.lyric.BasicLyricStyleActivity"
+            android:name="io.github.proify.lyricon.app.activity.lyric.BasicLyricStyleActivity"
             android:label="@string/activity_basic_settings" />
 
         <activity
-            android:name=".activity.lyric.pkg.PackageStyleActivity"
+            android:name="io.github.proify.lyricon.app.activity.lyric.pkg.PackageStyleActivity"
             android:label="@string/activity_app_style_manager" />
 
         <activity
-            android:name=".activity.lyric.provider.LyricProviderActivity"
+            android:name="io.github.proify.lyricon.app.activity.lyric.provider.LyricProviderActivity"
             android:label="@string/activity_lyric_provider_services" />
 
         <activity
-            android:name=".activity.lyric.AnchorViewTreeActivity"
+            android:name="io.github.proify.lyricon.app.activity.lyric.AnchorViewTreeActivity"
             android:label="@string/activity_anchor" />
 
         <activity
-            android:name=".activity.lyric.ViewRulesTreeActivity"
+            android:name="io.github.proify.lyricon.app.activity.lyric.ViewRulesTreeActivity"
             android:label="@string/activity_view_rules" />
 
     </application>

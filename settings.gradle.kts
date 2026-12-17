@@ -36,4 +36,4 @@ include(":lyric:view")
 include(":lyric:style")
 include(":lyric:statusbarlyric")
 
-rootProject.name = "lyricon"
+rootProject.name = "LyraFX"

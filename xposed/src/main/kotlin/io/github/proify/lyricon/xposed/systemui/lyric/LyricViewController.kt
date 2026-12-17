@@ -30,7 +30,6 @@ import java.io.File
 object LyricViewController : ActivePlayerListener,
     OplusCapsuleHooker.CapsuleStateChangeListener,
     NotificationCoverHelper.OnCoverUpdateListener {
-
     private const val TAG = "LyricViewController"
     private const val DEBUG = true
 
@@ -76,7 +75,6 @@ object LyricViewController : ActivePlayerListener,
             setPlaying(LyricViewController.isPlaying)
             seekTo(currentLogicPosition)
         }
-        LyricDiagnostics.record("restoredController")
     }
 
     /** 用于处理 UI 刷新任务的 Handler */
@@ -115,6 +113,7 @@ object LyricViewController : ActivePlayerListener,
 
         updateAllControllers {
             lyricView.setSong(song)
+            lyricView.seekTo(currentLogicPosition)
             refreshTranslationVisibility(lyricView)
         }
 
@@ -148,7 +147,6 @@ object LyricViewController : ActivePlayerListener,
         isTextMode = false
         currentLogicPosition = 0
         this.activePackage = providerInfo?.playerPackageName.orEmpty()
-        LyricDiagnostics.record("activeProviderChanged")
         LyricPrefs.activePackageName = this.activePackage
 
         updateAllControllers {
@@ -157,16 +155,10 @@ object LyricViewController : ActivePlayerListener,
         LyricPlaybackSync.onProviderChanged()
     }
 
-    /**
-     * 播放状态变更回调（播放/暂停）。
-     * @param isPlaying 播放状态
-     */
-    override fun onPlaybackStateChanged(isPlaying: Boolean) {
-        // A provider reset or newly created view may differ from the cached global state.
-        // Each view deduplicates setPlaying against its own state.
-        LyricDiagnostics.record(if (isPlaying) "playing" else "paused")
-        LyricPlaybackSync.onProviderState(isPlaying)
-    }
+    // Provider transport still exposes these callbacks. System media sessions own all playback timing.
+    override fun onPlaybackStateChanged(isPlaying: Boolean) = Unit
+    override fun onPositionChanged(position: Long) = Unit
+    override fun onSeekTo(position: Long) = Unit
 
     internal fun applyPlaybackState(isPlaying: Boolean) {
         if (this.isPlaying == isPlaying) {
@@ -180,29 +172,14 @@ object LyricViewController : ActivePlayerListener,
         updateAllControllers { lyricView.setPlaying(isPlaying) }
     }
 
-    /**
-     * 播放进度正常步进时的回调（通常每秒触发）。
-     * @param position 当前逻辑时间戳
-     */
-    override fun onPositionChanged(position: Long) {
-        if (LyricPlaybackSync.usesSessionPosition) return
-        applyPosition(position)
-    }
-
-    internal fun applyPosition(position: Long) {
+    internal fun applyPosition(position: Long, seek: Boolean = false) {
         this.currentLogicPosition = position
+        if (seek) {
+            updateAllControllers { lyricView.seekTo(position) }
+            return
+        }
         // 进度更新极其频繁，直接 post 到 Handler
         mainHandler.post(frameUpdater)
-    }
-
-    /**
-     * 用户手动调整进度（Seek）时的回调。
-     * @param position 目标时间戳
-     */
-    override fun onSeekTo(position: Long) {
-        if (LyricPlaybackSync.usesSessionPosition) return
-        this.currentLogicPosition = position
-        updateAllControllers { lyricView.seekTo(position) }
     }
 
     /**
