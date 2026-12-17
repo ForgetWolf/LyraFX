@@ -25,6 +25,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.painterResource
+import com.forgetwolf.lyrafx.visualizer.R
 import androidx.compose.ui.unit.dp
 import java.util.Locale
 import kotlin.math.atan2
@@ -41,12 +43,18 @@ private fun parseColor(text: String): Int? {
     return (if (digits.length == 6) "FF$digits" else digits).toLongOrNull(16)?.toInt()
 }
 
-@Composable internal fun FixedColorSettings(color: Int, save: (Int) -> Unit) {
-    var pickerOpen by rememberSaveable { mutableStateOf(false) }
+@Composable internal fun FixedColorSettings(color: Int, pickerOpen: Boolean, setPickerOpen: (Boolean) -> Unit, save: (Int) -> Unit) {
     val focus = LocalFocusManager.current
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            FilledIconButton(onClick = { focus.clearFocus(); setPickerOpen(!pickerOpen) },
+                modifier = Modifier.size(48.dp), shape = CircleShape,
+                colors = IconButtonDefaults.filledIconButtonColors(
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer)) {
+                Icon(painterResource(R.drawable.ic_eyedropper), contentDescription = "自定义颜色", modifier = Modifier.size(24.dp))
+            }
             presets.forEach { preset ->
                 val selected = preset == color
                 Box(Modifier.size(48.dp).background(Color(preset), CircleShape)
@@ -56,16 +64,15 @@ private fun parseColor(text: String): Int? {
                     if (selected) Text("✓", color = if (AndroidColor.luminance(preset) > 0.5) Color.Black else Color.White)
                 }
             }
-            FilledTonalButton(onClick = { focus.clearFocus(); pickerOpen = !pickerOpen }, contentPadding = PaddingValues(horizontal = 16.dp)) { Text("自定义", style = subItemTextStyle()) }
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(Modifier.size(28.dp).background(Color(color), CircleShape).border(1.dp, MaterialTheme.colorScheme.outline, CircleShape))
             Text("颜色值", Modifier.weight(1f), style = subItemTextStyle())
-            InlineValueField(hex(color), "固定颜色", Modifier.width(123.dp),
+            InlineValueField(hex(color), "固定颜色", Modifier.width(SettingsFieldWidth),
                 valid = { parseColor(it) != null }, error = "#RRGGBB / #AARRGGBB") { parseColor(it)?.let(save) }
         }
-        if (pickerOpen) ColorPicker(color, { pickerOpen = false }) { save(it); pickerOpen = false }
+        if (pickerOpen) ColorPicker(color, { setPickerOpen(false) }) { save(it); setPickerOpen(false) }
     }
 }
 
@@ -90,7 +97,7 @@ private fun parseColor(text: String): Int? {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(Modifier.size(32.dp).background(Color(draft), CircleShape).border(1.dp, MaterialTheme.colorScheme.outline, CircleShape))
             Spacer(Modifier.weight(1f))
-            InlineValueField(text, "自定义颜色值", Modifier.width(123.dp),
+            InlineValueField(text, "自定义颜色值", Modifier.width(SettingsFieldWidth),
                 valid = { parseColor(it) != null }, error = "#RRGGBB / #AARRGGBB",
                 onEdit = { input ->
                     text = input
@@ -102,8 +109,8 @@ private fun parseColor(text: String): Int? {
                 }, save = {})
         }
         Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton(onClick = { focus.clearFocus(); dismiss() }) { Text("收起", style = subItemTextStyle()) }
-            FilledTonalButton(enabled = parseColor(text) != null, onClick = { focus.clearFocus(); save(draft) }) { Text("应用颜色", style = subItemTextStyle()) }
+            TextButton(modifier = Modifier.height(SettingsFieldHeight), onClick = { focus.clearFocus(); dismiss() }) { Text("收起", style = subItemTextStyle()) }
+            FilledTonalButton(modifier = Modifier.height(SettingsFieldHeight), shape = MaterialTheme.shapes.small, enabled = parseColor(text) != null, onClick = { focus.clearFocus(); save(draft) }) { Text("应用颜色", style = subItemTextStyle()) }
         }
     }
 }

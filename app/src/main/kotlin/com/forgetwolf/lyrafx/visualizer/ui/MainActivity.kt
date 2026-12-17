@@ -11,6 +11,16 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.graphics.Path
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.CircleShape
@@ -63,12 +73,17 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun SettingsPage(state: PrefsState, update: ((VisualizerConfig) -> VisualizerConfig) -> Unit, retry: () -> Unit) {
     val config = state.config
-    val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
-    Scaffold(modifier = Modifier.nestedScroll(scroll.nestedScrollConnection), topBar = {
-        LargeTopAppBar(title = { Text("LyraFX Visualizer") }, scrollBehavior = scroll)
+    var pickerOpen by rememberSaveable { mutableStateOf(false) }
+    val focus = LocalFocusManager.current
+    val scroll = TopAppBarDefaults.enterAlwaysScrollBehavior()
+    val titleStyle = MaterialTheme.typography.titleLarge
+    val titleBarHeight = with(LocalDensity.current) { titleStyle.lineHeight.toDp() } + 32.dp
+    Scaffold(modifier = Modifier.dismissOnBlankTap { pickerOpen = false; focus.clearFocus() }.nestedScroll(scroll.nestedScrollConnection), topBar = {
+        TopAppBar(title = { Text("LyraFX Visualizer", style = titleStyle) },
+            expandedHeight = titleBarHeight, scrollBehavior = scroll)
     }) { insets ->
         LazyColumn(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets).imePadding(),
-            contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             item(key = "status") { StatusHeader(state, retry) }
             item(key = "enabled") {
                 Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow) {
@@ -84,10 +99,10 @@ private fun SettingsPage(state: PrefsState, update: ((VisualizerConfig) -> Visua
                 SettingsCard("颜色") {
                     Choices("取色方式", ColorMode.entries, config.colorMode,
                         { when (it) { ColorMode.COVER -> "封面取色"; ColorMode.FIXED -> "固定颜色"; ColorMode.MONET -> "系统取色" } }) {
-                        value -> update { it.copy(colorMode = value) }
+                        value -> pickerOpen = false; update { it.copy(colorMode = value) }
                     }
                     if (config.colorMode == ColorMode.FIXED) {
-                        FixedColorSettings(config.fixedColor) { value -> update { it.copy(fixedColor = value) } }
+                        FixedColorSettings(config.fixedColor, pickerOpen, { pickerOpen = it }) { value -> update { it.copy(fixedColor = value) } }
                     }
                 }
             }
@@ -165,22 +180,62 @@ private fun systemVersionLabel(): String {
     }
 }
 
+internal val SettingsFieldWidth = 123.dp
+internal val SettingsFieldHeight = 42.dp
+private val ChoiceReferenceLabels = listOf("封面取色", "固定颜色", "系统取色", "背景层", "前景层", "AudioPolicy", "Visualizer")
+
+/** Only a completed tap left unconsumed by children dismisses the inline picker. */
+@Composable private fun Modifier.dismissOnBlankTap(dismiss: () -> Unit): Modifier {
+    val latestDismiss by rememberUpdatedState(dismiss)
+    return pointerInput(Unit) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            var handled = false
+            var moved = false
+            var finishedAt = down.uptimeMillis
+            do {
+                val event = awaitPointerEvent(PointerEventPass.Final)
+                handled = handled || event.changes.any { it.isConsumed } || event.changes.size > 1
+                moved = moved || event.changes.any { (it.position - down.position).getDistance() > viewConfiguration.touchSlop }
+                finishedAt = event.changes.maxOfOrNull { it.uptimeMillis } ?: finishedAt
+            } while (event.changes.any { it.pressed })
+            if (!handled && !moved && finishedAt - down.uptimeMillis < viewConfiguration.longPressTimeoutMillis) latestDismiss()
+        }
+    }
+}
+
 @Composable private fun <T> Choices(title: String, options: List<T>, selected: T, label: (T) -> String, choose: (T) -> Unit) {
     var open by rememberSaveable(title) { mutableStateOf(false) }
+    val style = subItemTextStyle()
+    val measure = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val textWidth = with(density) { ChoiceReferenceLabels.maxOf { measure.measure(AnnotatedString(it), style).size.width }.toDp() }
+    val gap = with(density) { measure.measure(AnnotatedString("aa"), style).size.width.toDp() }
     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-        Text(title, Modifier.weight(1f), style = subItemTextStyle())
-        Box(Modifier.weight(1.2f)) {
-            FilledTonalButton(onClick = { open = !open }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-                shape = MaterialTheme.shapes.small) {
-                Text(label(selected), Modifier.weight(1f), style = subItemTextStyle())
-                Text("▾", Modifier.padding(start = 8.dp))
+        Text(title, Modifier.weight(1f), style = style)
+        Box(Modifier.width(SettingsFieldWidth)) {
+            Box(Modifier.fillMaxWidth().height(SettingsFieldHeight).clip(MaterialTheme.shapes.small)
+                .background(MaterialTheme.colorScheme.secondaryContainer)
+                .clickable(role = Role.Button) { open = !open }, contentAlignment = Alignment.Center) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(label(selected), Modifier.width(textWidth), style = style, maxLines = 1, softWrap = false,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.width(gap))
+                    val arrowColor = MaterialTheme.colorScheme.onSecondaryContainer
+                    Canvas(Modifier.size(8.dp)) {
+                        drawPath(Path().apply {
+                            moveTo(0f, size.height / 3f); lineTo(size.width, size.height / 3f)
+                            lineTo(size.width / 2f, size.height * 2f / 3f); close()
+                        }, arrowColor)
+                    }
+                }
             }
-            DropdownMenu(expanded = open, onDismissRequest = { open = false },
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.width(SettingsFieldWidth),
                 containerColor = MaterialTheme.colorScheme.surfaceContainerHigh, shape = MaterialTheme.shapes.small) {
                 options.forEach { option ->
-                    DropdownMenuItem(text = { Text(label(option), style = subItemTextStyle()) },
-                        modifier = Modifier.padding(horizontal = 4.dp).clip(MaterialTheme.shapes.small)
+                    DropdownMenuItem(text = { Text(label(option), style = style, maxLines = 1) },
+                        modifier = Modifier.height(SettingsFieldHeight).padding(horizontal = 4.dp).clip(MaterialTheme.shapes.small)
                             .then(if (option == selected) Modifier.background(MaterialTheme.colorScheme.secondaryContainer) else Modifier),
                         onClick = { choose(option); open = false })
                 }
@@ -218,22 +273,33 @@ private fun systemVersionLabel(): String {
     LaunchedEffect(value, focused) { if (!focused) buffer = value }
     val isValid = valid(buffer)
     val colors = MaterialTheme.colorScheme
+    val style = subItemTextStyle().copy(fontFeatureSettings = "tnum")
+    val measure = rememberTextMeasurer()
+    val numberWidth = with(LocalDensity.current) { measure.measure(AnnotatedString("000"), style).size.width.toDp() }
     Column(modifier) {
         BasicTextField(value = buffer, onValueChange = { buffer = it; onEdit?.invoke(it) }, singleLine = true,
             modifier = Modifier.fillMaxWidth().semantics { contentDescription = title }.onFocusChanged { state ->
                 if (focused && !state.isFocused && valid(buffer) && buffer != value) save(buffer)
                 focused = state.isFocused
-            }, textStyle = subItemTextStyle().copy(color = colors.onSecondaryContainer, textAlign = TextAlign.Center),
+            }, textStyle = style.copy(color = colors.onSecondaryContainer, textAlign = TextAlign.Center),
             cursorBrush = SolidColor(colors.primary),
             keyboardOptions = KeyboardOptions(keyboardType = keyboard, imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { if (valid(buffer)) focus.clearFocus() }),
             decorationBox = { input ->
-                Row(Modifier.fillMaxWidth().heightIn(min = 42.dp).background(
+                BoxWithConstraints(Modifier.fillMaxWidth().height(SettingsFieldHeight).background(
                     if (isValid) colors.secondaryContainer else colors.errorContainer, MaterialTheme.shapes.small)
-                    .padding(horizontal = 8.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-                    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { input() }
-                    if (suffix.isNotEmpty()) Text(suffix, style = subItemTextStyle(), color = colors.onSecondaryContainer)
+                    .padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
+                    if (keyboard == KeyboardType.Number) {
+                        Box(Modifier.width(numberWidth), contentAlignment = Alignment.Center) { input() }
+                        if (suffix.isNotEmpty()) {
+                            Box(Modifier.width(((maxWidth - numberWidth) / 2).coerceAtLeast(0.dp)).align(Alignment.CenterEnd),
+                                contentAlignment = Alignment.Center) {
+                                Text(suffix, style = style, color = colors.onSecondaryContainer)
+                            }
+                        }
+                    } else {
+                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { input() }
+                    }
                 }
             })
         if (!isValid) Text(error, color = colors.error, style = MaterialTheme.typography.labelSmall)
