@@ -83,10 +83,10 @@ private fun SettingsPage(state: PrefsState, update: ((VisualizerConfig) -> Visua
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     Scaffold(modifier = Modifier.dismissOnBlankTap { pickerOpen = false; focus.clearFocus() }
         .nestedScroll(scroll.nestedScrollConnection), topBar = {
-        LargeTopAppBar(title = { Text("LyraFX Visualizer") }, scrollBehavior = scroll)
+        BalancedTitleBar(scroll)
     }) { insets ->
         LazyColumn(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets).imePadding(),
-            contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             item(key = "status") { StatusHeader(state, retry) }
             item(key = "enabled") {
                 Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow) {
@@ -124,6 +124,25 @@ private fun SettingsPage(state: PrefsState, update: ((VisualizerConfig) -> Visua
                         { if (it == CaptureBackend.AUDIO_POLICY) "AudioPolicy" else "Visualizer" }) { value -> update { it.copy(backend = value) } }
                 }
             }
+        }
+    }
+}
+
+/** Match the old 28dp title bottom inset + 16dp list gap on both sides. */
+@Composable private fun BalancedTitleBar(scroll: TopAppBarScrollBehavior) {
+    val density = LocalDensity.current
+    val style = MaterialTheme.typography.headlineMedium
+    val titleHeight = with(density) { style.lineHeight.toDp() }
+    val expandedHeight = titleHeight + 44.dp * 2
+    val collapsedHeight = 64.dp
+    val heightLimit = with(density) { (collapsedHeight - expandedHeight).toPx() }
+    SideEffect { scroll.state.heightOffsetLimit = heightLimit }
+    val currentHeight = (expandedHeight + with(density) { scroll.state.heightOffset.toDp() })
+        .coerceIn(collapsedHeight, expandedHeight)
+    Surface {
+        Box(Modifier.fillMaxWidth().windowInsetsPadding(TopAppBarDefaults.windowInsets)
+            .height(currentHeight).padding(horizontal = 16.dp), contentAlignment = Alignment.CenterStart) {
+            Text("LyraFX Visualizer", style = style)
         }
     }
 }
@@ -212,6 +231,13 @@ internal val SettingsFieldHeight = 42.dp
     val measure = rememberTextMeasurer()
     val density = LocalDensity.current
     val textWidth = with(density) { options.maxOf { measure.measure(AnnotatedString(label(it)), style).size.width }.toDp() }
+    val textHeight = with(density) { options.maxOf { measure.measure(AnnotatedString(label(it)), style).size.height }.toDp() }
+    val arrowEndInset = ((SettingsFieldHeight - textHeight) / 2).coerceAtLeast(0.dp)
+    val arrowWidth = 8.dp
+    val twoSpaces = with(density) { measure.measure(AnnotatedString("  "), style).size.width.toDp() }
+    val centredStart = (SettingsFieldWidth - textWidth) / 2
+    val latestStart = SettingsFieldWidth - arrowEndInset - arrowWidth - twoSpaces - textWidth
+    val textStart = minOf(centredStart, latestStart).coerceAtLeast(0.dp)
     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         Text(title, Modifier.weight(1f), style = style)
@@ -219,12 +245,12 @@ internal val SettingsFieldHeight = 42.dp
             Box(Modifier.fillMaxWidth().height(SettingsFieldHeight).clip(MaterialTheme.shapes.small)
                 .background(MaterialTheme.colorScheme.secondaryContainer)
                 .clickable(role = Role.Button) { open = !open }, contentAlignment = Alignment.Center) {
-                // Reserve the arrow at the right, then centre the shared longest-label slot
-                // between the field's left edge and the arrow's left edge.
-                val arrowWidth = 8.dp
-                val arrowEndInset = 12.dp
-                Box(Modifier.fillMaxWidth().padding(end = arrowEndInset + arrowWidth), contentAlignment = Alignment.Center) {
-                    Text(label(selected), Modifier.width(textWidth), style = style, maxLines = 1, softWrap = false,
+                // Position the longest-label slot once for the whole option group.
+                // Left-align every option to that origin so selection changes never move it.
+                Box(Modifier.align(Alignment.CenterStart).padding(start = textStart).width(textWidth),
+                    contentAlignment = Alignment.CenterStart) {
+                    Text(label(selected), style = style, textAlign = TextAlign.Start,
+                        modifier = Modifier.fillMaxWidth(), maxLines = 1, softWrap = false,
                         color = MaterialTheme.colorScheme.onSecondaryContainer, overflow = TextOverflow.Ellipsis)
                 }
                 val arrowColor = MaterialTheme.colorScheme.onSecondaryContainer
