@@ -83,6 +83,9 @@ object LyricViewController : ActivePlayerListener,
         NotificationCoverHelper.registerListener(this)
     }
 
+    /** Explicitly initialize the singleton before subscribing to the provider's initial snapshot. */
+    fun initialize() = Unit
+
     /**
      * 当歌曲发生切换时回调。
      * @param song 新歌曲对象，若停止播放则为 null
