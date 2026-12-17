@@ -25,10 +25,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import java.util.Locale
 import kotlin.math.atan2
@@ -60,13 +56,13 @@ private fun parseColor(text: String): Int? {
                     if (selected) Text("✓", color = if (AndroidColor.luminance(preset) > 0.5) Color.Black else Color.White)
                 }
             }
-            FilledTonalButton(onClick = { focus.clearFocus(); pickerOpen = !pickerOpen }, contentPadding = PaddingValues(horizontal = 16.dp)) { Text("自定义") }
+            FilledTonalButton(onClick = { focus.clearFocus(); pickerOpen = !pickerOpen }, contentPadding = PaddingValues(horizontal = 16.dp)) { Text("自定义", style = subItemTextStyle()) }
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(Modifier.size(28.dp).background(Color(color), CircleShape).border(1.dp, MaterialTheme.colorScheme.outline, CircleShape))
-            Text("颜色值", Modifier.weight(1f))
-            InlineValueField(hex(color), "固定颜色", Modifier.width(164.dp),
+            Text("颜色值", Modifier.weight(1f), style = subItemTextStyle())
+            InlineValueField(hex(color), "固定颜色", Modifier.width(123.dp),
                 valid = { parseColor(it) != null }, error = "#RRGGBB / #AARRGGBB") { parseColor(it)?.let(save) }
         }
         if (pickerOpen) ColorPicker(color, { pickerOpen = false }) { save(it); pickerOpen = false }
@@ -89,29 +85,25 @@ private fun parseColor(text: String): Int? {
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         HueSaturationWheel(hue, saturation, brightness) { h, s -> change(h = h, s = s) }
-        Text("亮度")
+        Text("亮度", style = subItemTextStyle())
         StraightSlider(value = brightness, onValueChange = { change(v = it) })
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(Modifier.size(32.dp).background(Color(draft), CircleShape).border(1.dp, MaterialTheme.colorScheme.outline, CircleShape))
-            TextField(value = text, onValueChange = { input ->
-                text = input
-                parseColor(input)?.let {
-                    draft = it
-                    val next = FloatArray(3).also { values -> AndroidColor.colorToHSV(it, values) }
-                    hue = next[0]; saturation = next[1]; brightness = next[2]
-                }
-            }, modifier = Modifier.weight(1f), singleLine = true, label = { Text("颜色值") },
-                shape = MaterialTheme.shapes.small, isError = parseColor(text) == null,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { if (parseColor(text) != null) focus.clearFocus() }),
-                colors = TextFieldDefaults.colors(
-                    focusedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    unfocusedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent))
+            Spacer(Modifier.weight(1f))
+            InlineValueField(text, "自定义颜色值", Modifier.width(123.dp),
+                valid = { parseColor(it) != null }, error = "#RRGGBB / #AARRGGBB",
+                onEdit = { input ->
+                    text = input
+                    parseColor(input)?.let {
+                        draft = it
+                        val next = FloatArray(3).also { values -> AndroidColor.colorToHSV(it, values) }
+                        hue = next[0]; saturation = next[1]; brightness = next[2]
+                    }
+                }, save = {})
         }
         Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton(onClick = { focus.clearFocus(); dismiss() }) { Text("收起") }
-            FilledTonalButton(enabled = parseColor(text) != null, onClick = { focus.clearFocus(); save(draft) }) { Text("应用颜色") }
+            TextButton(onClick = { focus.clearFocus(); dismiss() }) { Text("收起", style = subItemTextStyle()) }
+            FilledTonalButton(enabled = parseColor(text) != null, onClick = { focus.clearFocus(); save(draft) }) { Text("应用颜色", style = subItemTextStyle()) }
         }
     }
 }

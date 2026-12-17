@@ -10,11 +10,18 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalFocusManager
@@ -23,7 +30,6 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -57,19 +63,24 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun SettingsPage(state: PrefsState, update: ((VisualizerConfig) -> VisualizerConfig) -> Unit, retry: () -> Unit) {
     val config = state.config
-    Scaffold(contentWindowInsets = WindowInsets(0, 0, 0, 0)) { insets ->
-        Column(Modifier.fillMaxSize().padding(insets).statusBarsPadding().navigationBarsPadding().imePadding().verticalScroll(rememberScrollState())) {
-            Text("LyraFX Visualizer", Modifier.padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 16.dp), style = MaterialTheme.typography.headlineMedium)
-            Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                StatusHeader(state, retry)
+    val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    Scaffold(modifier = Modifier.nestedScroll(scroll.nestedScrollConnection), topBar = {
+        LargeTopAppBar(title = { Text("LyraFX Visualizer") }, scrollBehavior = scroll)
+    }) { insets ->
+        LazyColumn(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets).imePadding(),
+            contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            item(key = "status") { StatusHeader(state, retry) }
+            item(key = "enabled") {
                 Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow) {
                     Row(Modifier.fillMaxWidth().toggleable(value = config.enabled, role = Role.Switch,
                         onValueChange = { value -> update { it.copy(enabled = value) } }).padding(16.dp),
                         verticalAlignment = Alignment.CenterVertically) {
-                        Text("启用音频可视化", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                        Text("启用音频可视化", Modifier.weight(1f), style = subItemTextStyle())
                         Switch(checked = config.enabled, onCheckedChange = null)
                     }
                 }
+            }
+            item(key = "color") {
                 SettingsCard("颜色") {
                     Choices("取色方式", ColorMode.entries, config.colorMode,
                         { when (it) { ColorMode.COVER -> "封面取色"; ColorMode.FIXED -> "固定颜色"; ColorMode.MONET -> "系统取色" } }) {
@@ -79,6 +90,8 @@ private fun SettingsPage(state: PrefsState, update: ((VisualizerConfig) -> Visua
                         FixedColorSettings(config.fixedColor) { value -> update { it.copy(fixedColor = value) } }
                     }
                 }
+            }
+            item(key = "layout") {
                 SettingsCard("布局") {
                     Choices("显示层级", DisplayLayer.entries, config.layer,
                         { if (it == DisplayLayer.BACKGROUND) "背景层" else "前景层" }) { value -> update { it.copy(layer = value) } }
@@ -86,14 +99,19 @@ private fun SettingsPage(state: PrefsState, update: ((VisualizerConfig) -> Visua
                     IntSetting("柱子数量", config.barCount, 8..96) { value -> update { it.copy(barCount = value) } }
                     IntSetting("柱宽比例", config.barWidthPercent, 20..100, "%") { value -> update { it.copy(barWidthPercent = value) } }
                 }
+            }
+            item(key = "capture") {
                 SettingsCard("音频采集") {
                     Choices("采集方式", CaptureBackend.entries, config.backend,
                         { if (it == CaptureBackend.AUDIO_POLICY) "AudioPolicy" else "Visualizer" }) { value -> update { it.copy(backend = value) } }
                 }
-                Spacer(Modifier.height(0.dp))
             }
         }
     }
+}
+
+@Composable internal fun subItemTextStyle() = MaterialTheme.typography.bodyLarge.let {
+    it.copy(fontSize = it.fontSize * 0.8f, lineHeight = it.lineHeight * 0.8f)
 }
 
 @Composable private fun StatusHeader(state: PrefsState, retry: () -> Unit) {
@@ -102,15 +120,15 @@ private fun SettingsPage(state: PrefsState, update: ((VisualizerConfig) -> Visua
     val foreground by animateColorAsState(if (state.frameworkReady) colors.onPrimary else colors.onErrorContainer, label = "statusForeground")
     val systemVersion = remember { systemVersionLabel() }
     Surface(color = container, contentColor = foreground, shape = MaterialTheme.shapes.medium) {
-        Column(Modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.fillMaxWidth().padding(19.2.dp), verticalArrangement = Arrangement.spacedBy(4.8.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(if (state.frameworkReady) "已启用" else "未启用", style = MaterialTheme.typography.titleLarge)
-                Text("0.1.Beta", style = MaterialTheme.typography.bodyMedium)
+                Text(if (state.frameworkReady) "已启用" else "未启用", style = MaterialTheme.typography.titleLarge.let { it.copy(fontSize = it.fontSize * 0.8f, lineHeight = it.lineHeight * 0.8f) })
+                Text("0.1.Beta", style = MaterialTheme.typography.bodyMedium.let { it.copy(fontSize = it.fontSize * 0.8f, lineHeight = it.lineHeight * 0.8f) })
             }
             val framework = state.frameworkName?.let { name -> "$name · API ${state.frameworkApi}" } ?: "框架未连接"
-            Text(framework, style = MaterialTheme.typography.bodyMedium)
-            Text(systemVersion, style = MaterialTheme.typography.bodyMedium)
+            Text(framework, style = MaterialTheme.typography.bodyMedium.let { it.copy(fontSize = it.fontSize * 0.8f, lineHeight = it.lineHeight * 0.8f) })
+            Text(systemVersion, style = MaterialTheme.typography.bodyMedium.let { it.copy(fontSize = it.fontSize * 0.8f, lineHeight = it.lineHeight * 0.8f) })
             if (state.status != PublishStatus.PUBLISHED) {
                 Text(when (state.status) {
                     PublishStatus.WAITING -> "等待框架连接"
@@ -118,7 +136,7 @@ private fun SettingsPage(state: PrefsState, update: ((VisualizerConfig) -> Visua
                     PublishStatus.REMOTE_SAVE_FAILED -> "本机已保存，同步失败"
                     PublishStatus.SCOPE_MISSING -> "请勾选系统界面和系统框架作用域"
                     PublishStatus.PUBLISHED -> ""
-                }, style = MaterialTheme.typography.bodySmall)
+                }, style = MaterialTheme.typography.bodySmall.let { it.copy(fontSize = it.fontSize * 0.8f, lineHeight = it.lineHeight * 0.8f) })
             }
             if (state.status == PublishStatus.REMOTE_SAVE_FAILED) {
                 TextButton(onClick = retry, colors = ButtonDefaults.textButtonColors(contentColor = foreground)) { Text("重试同步") }
@@ -141,7 +159,7 @@ private fun systemVersionLabel(): String {
 @Composable private fun SettingsCard(title: String, content: @Composable ColumnScope.() -> Unit) {
     Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(title, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleMedium)
             content()
         }
     }
@@ -151,18 +169,19 @@ private fun systemVersionLabel(): String {
     var open by rememberSaveable(title) { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+        Text(title, Modifier.weight(1f), style = subItemTextStyle())
         Box(Modifier.weight(1.2f)) {
             FilledTonalButton(onClick = { open = !open }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
                 shape = MaterialTheme.shapes.small) {
-                Text(label(selected), Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                Text(label(selected), Modifier.weight(1f), style = subItemTextStyle())
                 Text("▾", Modifier.padding(start = 8.dp))
             }
             DropdownMenu(expanded = open, onDismissRequest = { open = false },
                 containerColor = MaterialTheme.colorScheme.surfaceContainerHigh, shape = MaterialTheme.shapes.small) {
                 options.forEach { option ->
-                    DropdownMenuItem(text = { Text(label(option)) },
-                        modifier = if (option == selected) Modifier.background(MaterialTheme.colorScheme.secondaryContainer) else Modifier,
+                    DropdownMenuItem(text = { Text(label(option), style = subItemTextStyle()) },
+                        modifier = Modifier.padding(horizontal = 4.dp).clip(MaterialTheme.shapes.small)
+                            .then(if (option == selected) Modifier.background(MaterialTheme.colorScheme.secondaryContainer) else Modifier),
                         onClick = { choose(option); open = false })
                 }
             }
@@ -176,8 +195,8 @@ private fun systemVersionLabel(): String {
     Column {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-            InlineValueField("${draft.roundToInt()}", title, Modifier.width(116.dp), KeyboardType.Number,
+            Text(title, Modifier.weight(1f), style = subItemTextStyle())
+            InlineValueField("${draft.roundToInt()}", title, Modifier.width(87.dp), KeyboardType.Number,
                 suffix = unit, valid = { it.toIntOrNull()?.let { number -> number in range } == true },
                 error = "${range.first}–${range.last}") { text ->
                 val number = text.toInt()
@@ -192,25 +211,33 @@ private fun systemVersionLabel(): String {
 
 @Composable internal fun InlineValueField(value: String, title: String, modifier: Modifier = Modifier,
     keyboard: KeyboardType = KeyboardType.Ascii, suffix: String = "", valid: (String) -> Boolean,
-    error: String, save: (String) -> Unit) {
+    error: String, onEdit: ((String) -> Unit)? = null, save: (String) -> Unit) {
     var buffer by rememberSaveable(title) { mutableStateOf(value) }
     var focused by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
     LaunchedEffect(value, focused) { if (!focused) buffer = value }
     val isValid = valid(buffer)
-    TextField(value = buffer, onValueChange = { buffer = it }, singleLine = true,
-        modifier = modifier.onFocusChanged { state ->
-            if (focused && !state.isFocused && valid(buffer) && buffer != value) save(buffer)
-            focused = state.isFocused
-        }, shape = MaterialTheme.shapes.small, isError = !isValid,
-        suffix = if (suffix.isNotEmpty()) ({ Text(suffix) }) else null,
-        supportingText = if (!isValid) ({ Text(error) }) else null,
-        keyboardOptions = KeyboardOptions(keyboardType = keyboard, imeAction = ImeAction.Done),
-        keyboardActions = KeyboardActions(onDone = { if (valid(buffer)) focus.clearFocus() }),
-        colors = TextFieldDefaults.colors(
-            focusedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-            unfocusedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-            focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent))
+    val colors = MaterialTheme.colorScheme
+    Column(modifier) {
+        BasicTextField(value = buffer, onValueChange = { buffer = it; onEdit?.invoke(it) }, singleLine = true,
+            modifier = Modifier.fillMaxWidth().semantics { contentDescription = title }.onFocusChanged { state ->
+                if (focused && !state.isFocused && valid(buffer) && buffer != value) save(buffer)
+                focused = state.isFocused
+            }, textStyle = subItemTextStyle().copy(color = colors.onSecondaryContainer, textAlign = TextAlign.Center),
+            cursorBrush = SolidColor(colors.primary),
+            keyboardOptions = KeyboardOptions(keyboardType = keyboard, imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { if (valid(buffer)) focus.clearFocus() }),
+            decorationBox = { input ->
+                Row(Modifier.fillMaxWidth().heightIn(min = 42.dp).background(
+                    if (isValid) colors.secondaryContainer else colors.errorContainer, MaterialTheme.shapes.small)
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { input() }
+                    if (suffix.isNotEmpty()) Text(suffix, style = subItemTextStyle(), color = colors.onSecondaryContainer)
+                }
+            })
+        if (!isValid) Text(error, color = colors.error, style = MaterialTheme.typography.labelSmall)
+    }
 }
 
 @Composable internal fun StraightSlider(value: Float, onValueChange: (Float) -> Unit,
