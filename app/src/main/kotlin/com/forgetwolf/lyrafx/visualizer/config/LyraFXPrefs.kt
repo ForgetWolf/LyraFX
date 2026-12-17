@@ -17,6 +17,9 @@ enum class PublishStatus { WAITING, PUBLISHED, LOCAL_SAVE_FAILED, REMOTE_SAVE_FA
 data class PrefsState(
     val config: VisualizerConfig = VisualizerConfig(),
     val status: PublishStatus = PublishStatus.WAITING,
+    val frameworkName: String? = null,
+    val frameworkApi: Int? = null,
+    val frameworkReady: Boolean = false,
 )
 
 /** Application-lifetime writer. Local storage is authoritative; publish again after reconnection. */
@@ -62,7 +65,7 @@ class LyraFXPrefs(context: Context) : XposedServiceHelper.OnServiceListener {
             mutex.withLock {
                 if (this@LyraFXPrefs.service === service) {
                     this@LyraFXPrefs.service = null
-                    mutable.value = mutable.value.copy(status = PublishStatus.WAITING)
+                    mutable.value = mutable.value.copy(status = PublishStatus.WAITING, frameworkName = null, frameworkApi = null, frameworkReady = false)
                 }
             }
         }
@@ -70,15 +73,19 @@ class LyraFXPrefs(context: Context) : XposedServiceHelper.OnServiceListener {
 
     private fun publish() {
         val current = service ?: run {
-            mutable.value = mutable.value.copy(status = PublishStatus.WAITING)
+            mutable.value = mutable.value.copy(status = PublishStatus.WAITING, frameworkName = null, frameworkApi = null, frameworkReady = false)
             return
         }
         try {
+            val name = current.frameworkName.takeIf { it.isNotBlank() } ?: "Xposed"
+            val api = current.apiVersion
+            val ready = setOf("com.android.systemui", "system").all { it in current.scope }
+            mutable.value = mutable.value.copy(frameworkName = name, frameworkApi = api, frameworkReady = ready)
             check(write(current.getRemotePreferences(LyraFXKeys.GROUP), mutable.value.config))
-            mutable.value = mutable.value.copy(status = if (setOf("com.android.systemui", "system").all { it in current.scope })
+            mutable.value = mutable.value.copy(status = if (ready)
                 PublishStatus.PUBLISHED else PublishStatus.SCOPE_MISSING)
         } catch (_: Exception) {
-            mutable.value = mutable.value.copy(status = PublishStatus.REMOTE_SAVE_FAILED)
+            mutable.value = mutable.value.copy(status = PublishStatus.REMOTE_SAVE_FAILED, frameworkReady = false)
         }
     }
 
