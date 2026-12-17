@@ -1,0 +1,1 @@
+-keep class com.forgetwolf.lyrafx.visualizer.hook.ModuleEntry { *; }

@@ -1,117 +1,17 @@
 [versions]
-# Gradle / Kotlin / KSP
-agp = "9.4.0"
-jetbrainsKotlinJvm = "2.4.21"
-kotlin = "2.4.21"
-
-# AndroidX Base
-activity = "1.13.0"
-appcompat = "1.8.0"
-browser = "1.10.0"
-constraintlayout = "2.2.2"
-coreKtx = "1.19.1"
-interpolator = "1.0.0"
-lifecycle = "2.11.0"
-
-# AndroidX Compose
-activityCompose = "1.13.0"
-composeBom = "2026.09.00"
-
-# Material
-material = "1.14.0"
-material3 = "1.5.0-rc01"
-
-# Network / Logic / Serialization
-kotlinxSerializationJson = "1.13.0"
-kotlinxCoroutines = "1.11.0"
-
-# UI Extensions / Third Party
-aboutlibrariesCore = "15.3.0"
-accompanistDrawablePainter = "0.37.3"
-androidsvg = "1.4"
-bonsai = "1.2.0"
-capsuleAndroid = "2.1.1-patch2"
-haze = "2.1.0"
-lottieCompose = "6.7.1"
-miuixUI = "0.9.4"
-miuixIcons = "0.9.4"
-miuixPreference = "0.9.4"
-miuixBlur = "0.9.4"
-
-# Testing
-androidxJunit = "1.3.0"
-espresso = "3.7.0"
-junit4 = "4.13.2"
-xposed-api = "102.0.0"
-xposed-service = "102.0.0"
-
-lyricon-subscriber = "0.1.85"
-lyricon-provider = "0.1.85"
-lyricon-model = "0.1.85"
-lyricon-central = "0.1.85"
-
+agp = "9.5.1"
+kotlin = "2.4.10"
+compose = "2025.04.01"
 [libraries]
-lyricon-provider = { module = "io.github.proify.lyricon:provider", version.ref = "lyricon-provider" }
-lyricon-subscriber = { module = "io.github.proify.lyricon:subscriber", version.ref = "lyricon-subscriber" }
-lyricon-lyric-model = { module = "io.github.proify.lyricon.lyric:model", version.ref = "lyricon-model" }
-lyricon-central = { module = "io.github.proify.lyricon:central", version.ref = "lyricon-central" }
-
-# ===== AndroidX Base =====
-androidx-activity = { group = "androidx.activity", name = "activity", version.ref = "activity" }
-androidx-appcompat = { group = "androidx.appcompat", name = "appcompat", version.ref = "appcompat" }
-androidx-appcompat-resources = { module = "androidx.appcompat:appcompat-resources", version.ref = "appcompat" }
-androidx-browser = { module = "androidx.browser:browser", version.ref = "browser" }
-androidx-constraintlayout = { group = "androidx.constraintlayout", name = "constraintlayout", version.ref = "constraintlayout" }
-androidx-core = { module = "androidx.core:core", version.ref = "coreKtx" }
-androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
-androidx-interpolator = { group = "androidx.interpolator", name = "interpolator", version.ref = "interpolator" }
-androidx-lifecycle-runtime-ktx = { group = "androidx.lifecycle", name = "lifecycle-runtime-ktx", version.ref = "lifecycle" }
-androidx-lifecycle-viewmodel-compose = { module = "androidx.lifecycle:lifecycle-viewmodel-compose", version.ref = "lifecycle" }
-
-# ===== AndroidX Compose =====
-androidx-activity-compose = { group = "androidx.activity", name = "activity-compose", version.ref = "activityCompose" }
-androidx-compose-bom = { group = "androidx.compose", name = "compose-bom", version.ref = "composeBom" }
-androidx-compose-material3 = { group = "androidx.compose.material3", name = "material3", version.ref = "material3" }
-androidx-compose-ui = { group = "androidx.compose.ui", name = "ui" }
-androidx-compose-ui-test-junit4 = { group = "androidx.compose.ui", name = "ui-test-junit4" }
-androidx-compose-ui-test-manifest = { group = "androidx.compose.ui", name = "ui-test-manifest" }
-androidx-compose-ui-tooling = { group = "androidx.compose.ui", name = "ui-tooling" }
-androidx-compose-ui-tooling-preview = { group = "androidx.compose.ui", name = "ui-tooling-preview" }
-
-libxposed-api = { group = "io.github.libxposed", name = "api", version.ref = "xposed-api" }
-libxposed-service = { group = "io.github.libxposed", name = "service", version.ref = "xposed-service" }
-
-material = { group = "com.google.android.material", name = "material", version.ref = "material" }
-
-# ===== Network / Logic / Serialization =====
-kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinxSerializationJson" }
-kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "kotlinxCoroutines" }
-
-# ===== UI Extensions / Third Party =====
-aboutlibraries-core = { module = "com.mikepenz:aboutlibraries-core", version.ref = "aboutlibrariesCore" }
-accompanist-drawablepainter = { module = "com.google.accompanist:accompanist-drawablepainter", version.ref = "accompanistDrawablePainter" }
-androidsvg = { module = "com.caverock:androidsvg-aar", version.ref = "androidsvg" }
-bonsai-core = { module = "cafe.adriel.bonsai:bonsai-core", version.ref = "bonsai" }
-capsule-android = { module = "com.mocharealm.gaze:capsule-android", version.ref = "capsuleAndroid" }
-chrisbanes-haze = { module = "dev.chrisbanes.haze:haze", version.ref = "haze" }
-chrisbanes-haze-blur = { module = "dev.chrisbanes.haze:haze-blur", version.ref = "haze" }
-lottie-compose = { module = "com.airbnb.android:lottie-compose", version.ref = "lottieCompose" }
-miuix-android = { module = "top.yukonga.miuix.kmp:miuix-ui-android", version.ref = "miuixUI" }
-miuix-preference = { module = "top.yukonga.miuix.kmp:miuix-preference-android", version.ref = "miuixPreference" }
-miuix-icons = { module = "top.yukonga.miuix.kmp:miuix-icons-android", version.ref = "miuixIcons" }
-miuix-blur = { module = "top.yukonga.miuix.kmp:miuix-blur-android", version.ref = "miuixBlur" }
-
-# ===== Testing =====
-androidx-espresso-core = { group = "androidx.test.espresso", name = "espresso-core", version.ref = "espresso" }
-androidx-junit = { group = "androidx.test.ext", name = "junit", version.ref = "androidxJunit" }
-junit = { group = "junit", name = "junit", version.ref = "junit4" }
-
+compose-bom = { module = "androidx.compose:compose-bom", version.ref = "compose" }
+compose-material3 = { module = "androidx.compose.material3:material3" }
+compose-ui = { module = "androidx.compose.ui:ui" }
+activity-compose = { module = "androidx.activity:activity-compose", version = "1.10.1" }
+lifecycle-compose = { module = "androidx.lifecycle:lifecycle-runtime-compose", version = "2.9.0" }
+coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version = "1.10.2" }
+libxposed-api = { module = "io.github.libxposed:api", version = "102.0.0" }
+libxposed-service = { module = "io.github.libxposed:service", version = "102.0.0" }
+junit = { module = "junit:junit", version = "4.13.2" }
 [plugins]
-# ===== Android =====
 android-application = { id = "com.android.application", version.ref = "agp" }
-android-library = { id = "com.android.library", version.ref = "agp" }
-
-# ===== Kotlin =====
-jetbrains-kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "jetbrainsKotlinJvm" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
-kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
