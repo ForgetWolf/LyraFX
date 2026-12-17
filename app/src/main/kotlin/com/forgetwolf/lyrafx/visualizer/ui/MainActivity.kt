@@ -18,6 +18,11 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.graphics.Path
@@ -26,7 +31,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.style.TextAlign
@@ -75,12 +79,13 @@ private fun SettingsPage(state: PrefsState, update: ((VisualizerConfig) -> Visua
     val config = state.config
     var pickerOpen by rememberSaveable { mutableStateOf(false) }
     val focus = LocalFocusManager.current
-    val scroll = TopAppBarDefaults.enterAlwaysScrollBehavior()
-    val titleStyle = MaterialTheme.typography.titleLarge
-    val titleBarHeight = with(LocalDensity.current) { titleStyle.lineHeight.toDp() } + 32.dp
-    Scaffold(modifier = Modifier.dismissOnBlankTap { pickerOpen = false; focus.clearFocus() }.nestedScroll(scroll.nestedScrollConnection), topBar = {
-        TopAppBar(title = { Text("LyraFX Visualizer", style = titleStyle) },
-            expandedHeight = titleBarHeight, scrollBehavior = scroll)
+    Scaffold(modifier = Modifier.dismissOnBlankTap { pickerOpen = false; focus.clearFocus() }, topBar = {
+        // Previous large app bar: 28dp below the title plus 16dp list inset.
+        // Match that 44dp on both sides, excluding the system status bar.
+        Surface {
+            Text("LyraFX Visualizer", style = MaterialTheme.typography.headlineMedium,
+                modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 44.dp))
+        }
     }) { insets ->
         LazyColumn(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets).imePadding(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -182,7 +187,6 @@ private fun systemVersionLabel(): String {
 
 internal val SettingsFieldWidth = 123.dp
 internal val SettingsFieldHeight = 42.dp
-private val ChoiceReferenceLabels = listOf("封面取色", "固定颜色", "系统取色", "背景层", "前景层", "AudioPolicy", "Visualizer")
 
 /** Only a completed tap left unconsumed by children dismisses the inline picker. */
 @Composable private fun Modifier.dismissOnBlankTap(dismiss: () -> Unit): Modifier {
@@ -209,8 +213,7 @@ private val ChoiceReferenceLabels = listOf("封面取色", "固定颜色", "系�
     val style = subItemTextStyle()
     val measure = rememberTextMeasurer()
     val density = LocalDensity.current
-    val textWidth = with(density) { ChoiceReferenceLabels.maxOf { measure.measure(AnnotatedString(it), style).size.width }.toDp() }
-    val gap = with(density) { measure.measure(AnnotatedString("aa"), style).size.width.toDp() }
+    val textWidth = with(density) { options.maxOf { measure.measure(AnnotatedString(label(it)), style).size.width }.toDp() }
     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         Text(title, Modifier.weight(1f), style = style)
@@ -218,17 +221,20 @@ private val ChoiceReferenceLabels = listOf("封面取色", "固定颜色", "系�
             Box(Modifier.fillMaxWidth().height(SettingsFieldHeight).clip(MaterialTheme.shapes.small)
                 .background(MaterialTheme.colorScheme.secondaryContainer)
                 .clickable(role = Role.Button) { open = !open }, contentAlignment = Alignment.Center) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                // Reserve the arrow at the right, then centre the shared longest-label slot
+                // between the field's left edge and the arrow's left edge.
+                val arrowWidth = 8.dp
+                val arrowEndInset = 12.dp
+                Box(Modifier.fillMaxWidth().padding(end = arrowEndInset + arrowWidth), contentAlignment = Alignment.Center) {
                     Text(label(selected), Modifier.width(textWidth), style = style, maxLines = 1, softWrap = false,
                         color = MaterialTheme.colorScheme.onSecondaryContainer, overflow = TextOverflow.Ellipsis)
-                    Spacer(Modifier.width(gap))
-                    val arrowColor = MaterialTheme.colorScheme.onSecondaryContainer
-                    Canvas(Modifier.size(8.dp)) {
-                        drawPath(Path().apply {
-                            moveTo(0f, size.height / 3f); lineTo(size.width, size.height / 3f)
-                            lineTo(size.width / 2f, size.height * 2f / 3f); close()
-                        }, arrowColor)
-                    }
+                }
+                val arrowColor = MaterialTheme.colorScheme.onSecondaryContainer
+                Canvas(Modifier.align(Alignment.CenterEnd).padding(end = arrowEndInset).size(arrowWidth)) {
+                    drawPath(Path().apply {
+                        moveTo(0f, size.height / 3f); lineTo(size.width, size.height / 3f)
+                        lineTo(size.width / 2f, size.height * 2f / 3f); close()
+                    }, arrowColor)
                 }
             }
             DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.width(SettingsFieldWidth),
@@ -274,36 +280,42 @@ private val ChoiceReferenceLabels = listOf("封面取色", "固定颜色", "系�
     val isValid = valid(buffer)
     val colors = MaterialTheme.colorScheme
     val style = subItemTextStyle().copy(fontFeatureSettings = "tnum")
-    val measure = rememberTextMeasurer()
-    val numberWidth = with(LocalDensity.current) { measure.measure(AnnotatedString("000"), style).size.width.toDp() }
     Column(modifier) {
         BasicTextField(value = buffer, onValueChange = { buffer = it; onEdit?.invoke(it) }, singleLine = true,
             modifier = Modifier.fillMaxWidth().semantics { contentDescription = title }.onFocusChanged { state ->
                 if (focused && !state.isFocused && valid(buffer) && buffer != value) save(buffer)
                 focused = state.isFocused
             }, textStyle = style.copy(color = colors.onSecondaryContainer, textAlign = TextAlign.Center),
+            visualTransformation = if (suffix == "%") PercentTransformation else VisualTransformation.None,
             cursorBrush = SolidColor(colors.primary),
             keyboardOptions = KeyboardOptions(keyboardType = keyboard, imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { if (valid(buffer)) focus.clearFocus() }),
             decorationBox = { input ->
-                BoxWithConstraints(Modifier.fillMaxWidth().height(SettingsFieldHeight).background(
+                Box(Modifier.fillMaxWidth().height(SettingsFieldHeight).background(
                     if (isValid) colors.secondaryContainer else colors.errorContainer, MaterialTheme.shapes.small)
                     .padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
-                    if (keyboard == KeyboardType.Number) {
-                        Box(Modifier.width(numberWidth), contentAlignment = Alignment.Center) { input() }
-                        if (suffix.isNotEmpty()) {
-                            Box(Modifier.width(((maxWidth - numberWidth) / 2).coerceAtLeast(0.dp)).align(Alignment.CenterEnd),
-                                contentAlignment = Alignment.Center) {
-                                Text(suffix, style = style, color = colors.onSecondaryContainer)
-                            }
-                        }
-                    } else {
-                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { input() }
-                    }
+                    // Keep the real editor full width; a tight three-character viewport can clip
+                    // the text and cursor. Percentage alignment is purely visual formatting.
+                    input()
                 }
             })
         if (!isValid) Text(error, color = colors.error, style = MaterialTheme.typography.labelSmall)
     }
+}
+
+/** Reserve a three-digit slot without modifying the stored/edited number. */
+private val PercentTransformation = VisualTransformation { original ->
+    val padding = (3 - original.length).coerceAtLeast(0)
+    val formatted = buildAnnotatedString {
+        append("0".repeat(padding))
+        if (padding > 0) addStyle(SpanStyle(color = Color.Transparent), 0, padding)
+        append(original)
+        append(" %")
+    }
+    TransformedText(formatted, object : OffsetMapping {
+        override fun originalToTransformed(offset: Int) = padding + offset.coerceIn(0, original.length)
+        override fun transformedToOriginal(offset: Int) = (offset - padding).coerceIn(0, original.length)
+    })
 }
 
 @Composable internal fun StraightSlider(value: Float, onValueChange: (Float) -> Unit,
