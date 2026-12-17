@@ -4,7 +4,6 @@ import android.graphics.Color as AndroidColor
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -12,8 +11,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -27,6 +24,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import java.util.Locale
@@ -46,8 +47,7 @@ private fun parseColor(text: String): Int? {
 
 @Composable internal fun FixedColorSettings(color: Int, save: (Int) -> Unit) {
     var pickerOpen by rememberSaveable { mutableStateOf(false) }
-    var inputOpen by rememberSaveable { mutableStateOf(false) }
-    var input by rememberSaveable { mutableStateOf("") }
+    val focus = LocalFocusManager.current
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -55,67 +55,65 @@ private fun parseColor(text: String): Int? {
                 val selected = preset == color
                 Box(Modifier.size(48.dp).background(Color(preset), CircleShape)
                     .then(if (selected) Modifier.border(3.dp, MaterialTheme.colorScheme.onSurface, CircleShape) else Modifier)
-                    .selectable(selected, role = Role.RadioButton, onClick = { save(preset) })
+                    .selectable(selected, role = Role.RadioButton, onClick = { focus.clearFocus(); save(preset) })
                     .semantics { contentDescription = "预设颜色 ${hex(preset)}" }, contentAlignment = Alignment.Center) {
                     if (selected) Text("✓", color = if (AndroidColor.luminance(preset) > 0.5) Color.Black else Color.White)
                 }
             }
-            FilledTonalButton(onClick = { pickerOpen = true }, contentPadding = PaddingValues(horizontal = 16.dp)) { Text("自定义") }
+            FilledTonalButton(onClick = { focus.clearFocus(); pickerOpen = !pickerOpen }, contentPadding = PaddingValues(horizontal = 16.dp)) { Text("自定义") }
         }
-        Row(Modifier.fillMaxWidth().clickable { input = hex(color); inputOpen = true }.padding(vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(Modifier.size(28.dp).background(Color(color), CircleShape).border(1.dp, MaterialTheme.colorScheme.outline, CircleShape))
             Text("颜色值", Modifier.weight(1f))
-            Text(hex(color), color = MaterialTheme.colorScheme.primary)
+            InlineValueField(hex(color), "固定颜色", Modifier.width(164.dp),
+                valid = { parseColor(it) != null }, error = "#RRGGBB / #AARRGGBB") { parseColor(it)?.let(save) }
         }
+        if (pickerOpen) ColorPicker(color, { pickerOpen = false }) { save(it); pickerOpen = false }
     }
-    if (inputOpen) {
-        val parsed = parseColor(input)
-        AlertDialog(onDismissRequest = { inputOpen = false }, title = { Text("颜色值") }, text = {
-            OutlinedTextField(value = input, onValueChange = { input = it }, singleLine = true,
-                isError = parsed == null, supportingText = { Text("#RRGGBB / #AARRGGBB") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii))
-        }, confirmButton = {
-            TextButton(enabled = parsed != null, onClick = { parsed?.let(save); inputOpen = false }) { Text("保存") }
-        }, dismissButton = { TextButton(onClick = { inputOpen = false }) { Text("取消") } })
-    }
-    if (pickerOpen) ColorPicker(color, { pickerOpen = false }) { save(it); pickerOpen = false }
 }
 
 @Composable private fun ColorPicker(initial: Int, dismiss: () -> Unit, save: (Int) -> Unit) {
-    var draft by rememberSaveable { mutableIntStateOf(initial) }
-    var text by rememberSaveable { mutableStateOf(hex(initial)) }
+    val focus = LocalFocusManager.current
+    var draft by rememberSaveable(initial) { mutableIntStateOf(initial) }
+    var text by rememberSaveable(initial) { mutableStateOf(hex(initial)) }
     val hsv = FloatArray(3).also { AndroidColor.colorToHSV(draft, it) }
     // Retain hue at the centre and saturation at black, where RGB alone loses this information.
-    var hue by rememberSaveable { mutableFloatStateOf(hsv[0]) }
-    var saturation by rememberSaveable { mutableFloatStateOf(hsv[1]) }
-    var brightness by rememberSaveable { mutableFloatStateOf(hsv[2]) }
+    var hue by rememberSaveable(initial) { mutableFloatStateOf(hsv[0]) }
+    var saturation by rememberSaveable(initial) { mutableFloatStateOf(hsv[1]) }
+    var brightness by rememberSaveable(initial) { mutableFloatStateOf(hsv[2]) }
     fun change(h: Float = hue, s: Float = saturation, v: Float = brightness) {
         hue = h; saturation = s; brightness = v
         draft = AndroidColor.HSVToColor(AndroidColor.alpha(draft), floatArrayOf(h, s, v))
         text = hex(draft)
     }
-    AlertDialog(onDismissRequest = dismiss, title = { Text("自定义颜色") }, text = {
-        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            HueSaturationWheel(hue, saturation, brightness) { h, s -> change(h = h, s = s) }
-            Text("亮度")
-            Slider(value = brightness, onValueChange = { change(v = it) }, valueRange = 0f..1f)
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Box(Modifier.size(40.dp).background(Color(draft), CircleShape).border(1.dp, MaterialTheme.colorScheme.outline, CircleShape))
-                OutlinedTextField(value = text, onValueChange = { value ->
-                    text = value
-                    parseColor(value)?.let {
-                        draft = it
-                        val next = FloatArray(3).also { values -> AndroidColor.colorToHSV(it, values) }
-                        hue = next[0]; saturation = next[1]; brightness = next[2]
-                    }
-                }, modifier = Modifier.weight(1f), singleLine = true, label = { Text("颜色值") },
-                    isError = parseColor(text) == null, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii))
-            }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        HueSaturationWheel(hue, saturation, brightness) { h, s -> change(h = h, s = s) }
+        Text("亮度")
+        StraightSlider(value = brightness, onValueChange = { change(v = it) })
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.size(32.dp).background(Color(draft), CircleShape).border(1.dp, MaterialTheme.colorScheme.outline, CircleShape))
+            TextField(value = text, onValueChange = { input ->
+                text = input
+                parseColor(input)?.let {
+                    draft = it
+                    val next = FloatArray(3).also { values -> AndroidColor.colorToHSV(it, values) }
+                    hue = next[0]; saturation = next[1]; brightness = next[2]
+                }
+            }, modifier = Modifier.weight(1f), singleLine = true, label = { Text("颜色值") },
+                shape = MaterialTheme.shapes.small, isError = parseColor(text) == null,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { if (parseColor(text) != null) focus.clearFocus() }),
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent))
         }
-    }, confirmButton = {
-        TextButton(enabled = parseColor(text) != null, onClick = { parseColor(text)?.let(save) }) { Text("保存") }
-    }, dismissButton = { TextButton(onClick = dismiss) { Text("取消") } })
+        Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = { focus.clearFocus(); dismiss() }) { Text("收起") }
+            FilledTonalButton(enabled = parseColor(text) != null, onClick = { focus.clearFocus(); save(draft) }) { Text("应用颜色") }
+        }
+    }
 }
 
 @Composable private fun HueSaturationWheel(hue: Float, saturation: Float, brightness: Float, change: (Float, Float) -> Unit) {

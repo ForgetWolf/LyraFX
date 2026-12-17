@@ -8,13 +8,20 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -51,36 +58,39 @@ class MainActivity : ComponentActivity() {
 private fun SettingsPage(state: PrefsState, update: ((VisualizerConfig) -> VisualizerConfig) -> Unit, retry: () -> Unit) {
     val config = state.config
     Scaffold(contentWindowInsets = WindowInsets(0, 0, 0, 0)) { insets ->
-        Column(Modifier.fillMaxSize().padding(insets).verticalScroll(rememberScrollState())) {
-            StatusHeader(state, retry)
-            Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Spacer(Modifier.height(8.dp))
-                Surface(shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+        Column(Modifier.fillMaxSize().padding(insets).statusBarsPadding().navigationBarsPadding().imePadding().verticalScroll(rememberScrollState())) {
+            Text("LyraFX Visualizer", Modifier.padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 16.dp), style = MaterialTheme.typography.headlineMedium)
+            Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                StatusHeader(state, retry)
+                Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow) {
                     Row(Modifier.fillMaxWidth().toggleable(value = config.enabled, role = Role.Switch,
-                        onValueChange = { value -> update { it.copy(enabled = value) } }).padding(24.dp),
+                        onValueChange = { value -> update { it.copy(enabled = value) } }).padding(16.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Text("启用音频可视化", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                         Switch(checked = config.enabled, onCheckedChange = null)
                     }
                 }
-                Section("颜色")
-                Choices("取色方式", ColorMode.entries, config.colorMode,
-                    { when (it) { ColorMode.COVER -> "封面取色"; ColorMode.FIXED -> "固定颜色"; ColorMode.MONET -> "系统取色" } }) {
-                    value -> update { it.copy(colorMode = value) }
+                SettingsCard("颜色") {
+                    Choices("取色方式", ColorMode.entries, config.colorMode,
+                        { when (it) { ColorMode.COVER -> "封面取色"; ColorMode.FIXED -> "固定颜色"; ColorMode.MONET -> "系统取色" } }) {
+                        value -> update { it.copy(colorMode = value) }
+                    }
+                    if (config.colorMode == ColorMode.FIXED) {
+                        FixedColorSettings(config.fixedColor) { value -> update { it.copy(fixedColor = value) } }
+                    }
                 }
-                if (config.colorMode == ColorMode.FIXED) {
-                    FixedColorSettings(config.fixedColor) { value -> update { it.copy(fixedColor = value) } }
+                SettingsCard("布局") {
+                    Choices("显示层级", DisplayLayer.entries, config.layer,
+                        { if (it == DisplayLayer.BACKGROUND) "背景层" else "前景层" }) { value -> update { it.copy(layer = value) } }
+                    IntSetting("最大高度", config.heightPercent, 10..100, "%") { value -> update { it.copy(heightPercent = value) } }
+                    IntSetting("柱子数量", config.barCount, 8..96) { value -> update { it.copy(barCount = value) } }
+                    IntSetting("柱宽比例", config.barWidthPercent, 20..100, "%") { value -> update { it.copy(barWidthPercent = value) } }
                 }
-                Section("布局")
-                Choices("显示层级", DisplayLayer.entries, config.layer,
-                    { if (it == DisplayLayer.BACKGROUND) "背景层" else "前景层" }) { value -> update { it.copy(layer = value) } }
-                IntSetting("最大高度", config.heightPercent, 10..100, "%") { value -> update { it.copy(heightPercent = value) } }
-                IntSetting("柱子数量", config.barCount, 8..96) { value -> update { it.copy(barCount = value) } }
-                IntSetting("柱宽比例", config.barWidthPercent, 20..100, "%") { value -> update { it.copy(barWidthPercent = value) } }
-                Section("音频采集")
-                Choices("采集方式", CaptureBackend.entries, config.backend,
-                    { if (it == CaptureBackend.AUDIO_POLICY) "AudioPolicy" else "Visualizer" }) { value -> update { it.copy(backend = value) } }
-                Spacer(Modifier.height(12.dp).navigationBarsPadding())
+                SettingsCard("音频采集") {
+                    Choices("采集方式", CaptureBackend.entries, config.backend,
+                        { if (it == CaptureBackend.AUDIO_POLICY) "AudioPolicy" else "Visualizer" }) { value -> update { it.copy(backend = value) } }
+                }
+                Spacer(Modifier.height(0.dp))
             }
         }
     }
@@ -88,26 +98,28 @@ private fun SettingsPage(state: PrefsState, update: ((VisualizerConfig) -> Visua
 
 @Composable private fun StatusHeader(state: PrefsState, retry: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    val container by animateColorAsState(if (state.frameworkReady) colors.primaryContainer else colors.errorContainer, label = "statusBackground")
-    val foreground by animateColorAsState(if (state.frameworkReady) colors.onPrimaryContainer else colors.onErrorContainer, label = "statusForeground")
+    val container by animateColorAsState(if (state.frameworkReady) colors.primary else colors.errorContainer, label = "statusBackground")
+    val foreground by animateColorAsState(if (state.frameworkReady) colors.onPrimary else colors.onErrorContainer, label = "statusForeground")
     val systemVersion = remember { systemVersionLabel() }
-    Surface(color = container, contentColor = foreground, shape = RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp)) {
-        Column(Modifier.fillMaxWidth().statusBarsPadding().padding(24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("LyraFX Visualizer", style = MaterialTheme.typography.titleLarge)
-            Spacer(Modifier.height(12.dp))
-            Text(if (state.frameworkReady) "已启用" else "未启用", style = MaterialTheme.typography.headlineLarge)
-            Text("0.1.Beta", style = MaterialTheme.typography.bodyMedium)
-            Spacer(Modifier.height(4.dp))
+    Surface(color = container, contentColor = foreground, shape = MaterialTheme.shapes.medium) {
+        Column(Modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(if (state.frameworkReady) "已启用" else "未启用", style = MaterialTheme.typography.titleLarge)
+                Text("0.1.Beta", style = MaterialTheme.typography.bodyMedium)
+            }
             val framework = state.frameworkName?.let { name -> "$name · API ${state.frameworkApi}" } ?: "框架未连接"
-            Text(framework, style = MaterialTheme.typography.titleMedium)
-            Text(systemVersion, style = MaterialTheme.typography.titleMedium)
-            Text(when (state.status) {
-                PublishStatus.WAITING -> "等待框架连接"
-                PublishStatus.PUBLISHED -> "配置已同步"
-                PublishStatus.LOCAL_SAVE_FAILED -> "本机保存失败，未更改原设置"
-                PublishStatus.REMOTE_SAVE_FAILED -> "本机已保存，同步失败"
-                PublishStatus.SCOPE_MISSING -> "请勾选系统界面和系统框架作用域"
-            }, style = MaterialTheme.typography.bodySmall)
+            Text(framework, style = MaterialTheme.typography.bodyMedium)
+            Text(systemVersion, style = MaterialTheme.typography.bodyMedium)
+            if (state.status != PublishStatus.PUBLISHED) {
+                Text(when (state.status) {
+                    PublishStatus.WAITING -> "等待框架连接"
+                    PublishStatus.LOCAL_SAVE_FAILED -> "本机保存失败，未更改原设置"
+                    PublishStatus.REMOTE_SAVE_FAILED -> "本机已保存，同步失败"
+                    PublishStatus.SCOPE_MISSING -> "请勾选系统界面和系统框架作用域"
+                    PublishStatus.PUBLISHED -> ""
+                }, style = MaterialTheme.typography.bodySmall)
+            }
             if (state.status == PublishStatus.REMOTE_SAVE_FAILED) {
                 TextButton(onClick = retry, colors = ButtonDefaults.textButtonColors(contentColor = foreground)) { Text("重试同步") }
             }
@@ -126,53 +138,94 @@ private fun systemVersionLabel(): String {
     return if (major != null) "HyperOS $major · $version" else "Android ${Build.VERSION.RELEASE} · $version"
 }
 
-@Composable private fun Section(title: String) {
-    Text(title, Modifier.padding(start = 4.dp, top = 12.dp), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall)
-}
-
-@Composable private fun SettingRow(title: String, value: String, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 4.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-        Text(value, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodyMedium)
+@Composable private fun SettingsCard(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            content()
+        }
     }
 }
 
 @Composable private fun <T> Choices(title: String, options: List<T>, selected: T, label: (T) -> String, choose: (T) -> Unit) {
     var open by rememberSaveable(title) { mutableStateOf(false) }
-    SettingRow(title, label(selected)) { open = true }
-    if (open) AlertDialog(onDismissRequest = { open = false }, title = { Text(title) }, text = {
-        Column {
-            options.forEach { value ->
-                Row(Modifier.fillMaxWidth().selectable(selected == value, role = Role.RadioButton,
-                    onClick = { choose(value); open = false }).padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(selected = selected == value, onClick = null)
-                    Text(label(value), Modifier.padding(start = 16.dp))
+    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+        Box(Modifier.weight(1.2f)) {
+            FilledTonalButton(onClick = { open = !open }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                shape = MaterialTheme.shapes.small) {
+                Text(label(selected), Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                Text("▾", Modifier.padding(start = 8.dp))
+            }
+            DropdownMenu(expanded = open, onDismissRequest = { open = false },
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh, shape = MaterialTheme.shapes.small) {
+                options.forEach { option ->
+                    DropdownMenuItem(text = { Text(label(option)) },
+                        modifier = if (option == selected) Modifier.background(MaterialTheme.colorScheme.secondaryContainer) else Modifier,
+                        onClick = { choose(option); open = false })
                 }
             }
         }
-    }, confirmButton = {}, dismissButton = { TextButton(onClick = { open = false }) { Text("取消") } })
+    }
 }
 
 @Composable private fun IntSetting(title: String, value: Int, range: IntRange, unit: String = "", save: (Int) -> Unit) {
     var draft by remember(value) { mutableFloatStateOf(value.toFloat()) }
-    var open by rememberSaveable(title) { mutableStateOf(false) }
-    var buffer by rememberSaveable(title) { mutableStateOf("") }
+    val focus = LocalFocusManager.current
     Column {
-        SettingRow(title, "${draft.roundToInt()}$unit") { buffer = draft.roundToInt().toString(); open = true }
-        Slider(value = draft, onValueChange = { draft = it.roundToInt().toFloat() },
-            onValueChangeFinished = { save(draft.roundToInt()) }, valueRange = range.first.toFloat()..range.last.toFloat(),
-            steps = range.last - range.first - 1)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+            InlineValueField("${draft.roundToInt()}", title, Modifier.width(116.dp), KeyboardType.Number,
+                suffix = unit, valid = { it.toIntOrNull()?.let { number -> number in range } == true },
+                error = "${range.first}–${range.last}") { text ->
+                val number = text.toInt()
+                draft = number.toFloat()
+                save(number)
+            }
+        }
+        StraightSlider(value = draft, onValueChange = { focus.clearFocus(); draft = it.roundToInt().toFloat() },
+            onValueChangeFinished = { save(draft.roundToInt()) }, valueRange = range.first.toFloat()..range.last.toFloat())
     }
-    if (open) {
-        val parsed = buffer.toIntOrNull()
-        val valid = parsed != null && parsed in range
-        AlertDialog(onDismissRequest = { open = false }, title = { Text(title) }, text = {
-            OutlinedTextField(value = buffer, onValueChange = { buffer = it }, singleLine = true,
-                isError = !valid, supportingText = { Text("${range.first}–${range.last}$unit") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-        }, confirmButton = {
-            TextButton(enabled = valid, onClick = { parsed?.let { draft = it.toFloat(); save(it) }; open = false }) { Text("保存") }
-        }, dismissButton = { TextButton(onClick = { open = false }) { Text("取消") } })
-    }
+}
+
+@Composable internal fun InlineValueField(value: String, title: String, modifier: Modifier = Modifier,
+    keyboard: KeyboardType = KeyboardType.Ascii, suffix: String = "", valid: (String) -> Boolean,
+    error: String, save: (String) -> Unit) {
+    var buffer by rememberSaveable(title) { mutableStateOf(value) }
+    var focused by remember { mutableStateOf(false) }
+    val focus = LocalFocusManager.current
+    LaunchedEffect(value, focused) { if (!focused) buffer = value }
+    val isValid = valid(buffer)
+    TextField(value = buffer, onValueChange = { buffer = it }, singleLine = true,
+        modifier = modifier.onFocusChanged { state ->
+            if (focused && !state.isFocused && valid(buffer) && buffer != value) save(buffer)
+            focused = state.isFocused
+        }, shape = MaterialTheme.shapes.small, isError = !isValid,
+        suffix = if (suffix.isNotEmpty()) ({ Text(suffix) }) else null,
+        supportingText = if (!isValid) ({ Text(error) }) else null,
+        keyboardOptions = KeyboardOptions(keyboardType = keyboard, imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = { if (valid(buffer)) focus.clearFocus() }),
+        colors = TextFieldDefaults.colors(
+            focusedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+            unfocusedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+            focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent))
+}
+
+@Composable internal fun StraightSlider(value: Float, onValueChange: (Float) -> Unit,
+    valueRange: ClosedFloatingPointRange<Float> = 0f..1f, onValueChangeFinished: (() -> Unit)? = null) {
+    val colors = MaterialTheme.colorScheme
+    Slider(value = value, onValueChange = onValueChange, valueRange = valueRange,
+        onValueChangeFinished = onValueChangeFinished,
+        thumb = { Box(Modifier.size(20.dp).background(colors.primary, CircleShape)) },
+        track = { state ->
+            Canvas(Modifier.fillMaxWidth().height(4.dp)) {
+                val fraction = ((state.value - valueRange.start) / (valueRange.endInclusive - valueRange.start)).coerceIn(0f, 1f)
+                drawLine(colors.secondaryContainer, Offset(0f, center.y), Offset(size.width, center.y),
+                    strokeWidth = size.height, cap = StrokeCap.Round)
+                if (fraction > 0f) drawLine(colors.primary, Offset(0f, center.y), Offset(size.width * fraction, center.y),
+                    strokeWidth = size.height, cap = StrokeCap.Round)
+            }
+        })
 }
