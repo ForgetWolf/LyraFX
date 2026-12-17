@@ -154,6 +154,7 @@ object LyricViewController : ActivePlayerListener,
         updateAllControllers {
             resetViewForNewPlayer(this, providerInfo)
         }
+        LyricPlaybackSync.onProviderChanged()
     }
 
     /**
@@ -164,6 +165,15 @@ object LyricViewController : ActivePlayerListener,
         // A provider reset or newly created view may differ from the cached global state.
         // Each view deduplicates setPlaying against its own state.
         LyricDiagnostics.record(if (isPlaying) "playing" else "paused")
+        LyricPlaybackSync.onProviderState(isPlaying)
+    }
+
+    internal fun applyPlaybackState(isPlaying: Boolean) {
+        if (this.isPlaying == isPlaying) {
+            // Still synchronize views that were reset independently of the global state.
+            updateAllControllers { lyricView.setPlaying(isPlaying) }
+            return
+        }
         YLog.info(TAG, "onPlaybackStateChanged: $isPlaying")
 
         this.isPlaying = isPlaying
@@ -175,6 +185,11 @@ object LyricViewController : ActivePlayerListener,
      * @param position 当前逻辑时间戳
      */
     override fun onPositionChanged(position: Long) {
+        if (LyricPlaybackSync.usesSessionPosition) return
+        applyPosition(position)
+    }
+
+    internal fun applyPosition(position: Long) {
         this.currentLogicPosition = position
         // 进度更新极其频繁，直接 post 到 Handler
         mainHandler.post(frameUpdater)
@@ -185,6 +200,7 @@ object LyricViewController : ActivePlayerListener,
      * @param position 目标时间戳
      */
     override fun onSeekTo(position: Long) {
+        if (LyricPlaybackSync.usesSessionPosition) return
         this.currentLogicPosition = position
         updateAllControllers { lyricView.seekTo(position) }
     }
