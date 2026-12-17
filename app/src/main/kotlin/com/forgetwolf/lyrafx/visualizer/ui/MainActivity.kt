@@ -31,6 +31,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.style.TextAlign
@@ -79,16 +80,13 @@ private fun SettingsPage(state: PrefsState, update: ((VisualizerConfig) -> Visua
     val config = state.config
     var pickerOpen by rememberSaveable { mutableStateOf(false) }
     val focus = LocalFocusManager.current
-    Scaffold(modifier = Modifier.dismissOnBlankTap { pickerOpen = false; focus.clearFocus() }, topBar = {
-        // Previous large app bar: 28dp below the title plus 16dp list inset.
-        // Match that 44dp on both sides, excluding the system status bar.
-        Surface {
-            Text("LyraFX Visualizer", style = MaterialTheme.typography.headlineMedium,
-                modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 44.dp))
-        }
+    val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    Scaffold(modifier = Modifier.dismissOnBlankTap { pickerOpen = false; focus.clearFocus() }
+        .nestedScroll(scroll.nestedScrollConnection), topBar = {
+        LargeTopAppBar(title = { Text("LyraFX Visualizer") }, scrollBehavior = scroll)
     }) { insets ->
         LazyColumn(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets).imePadding(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             item(key = "status") { StatusHeader(state, retry) }
             item(key = "enabled") {
                 Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow) {
