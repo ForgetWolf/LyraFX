@@ -17,6 +17,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.lerp
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -131,8 +132,10 @@ private fun SettingsPage(state: PrefsState, update: ((VisualizerConfig) -> Visua
 /** Match the old 28dp title bottom inset + 16dp list gap on both sides. */
 @Composable private fun BalancedTitleBar(scroll: TopAppBarScrollBehavior) {
     val density = LocalDensity.current
-    val style = MaterialTheme.typography.headlineMedium
-    val titleHeight = with(density) { style.lineHeight.toDp() }
+    val expandedStyle = MaterialTheme.typography.headlineMedium
+    val collapsedStyle = MaterialTheme.typography.titleLarge
+    val style = lerp(expandedStyle, collapsedStyle, scroll.state.collapsedFraction)
+    val titleHeight = with(density) { expandedStyle.lineHeight.toDp() }
     val expandedHeight = titleHeight + 44.dp * 2
     val collapsedHeight = 64.dp
     val heightLimit = with(density) { (collapsedHeight - expandedHeight).toPx() }
@@ -230,14 +233,11 @@ internal val SettingsFieldHeight = 42.dp
     val style = subItemTextStyle()
     val measure = rememberTextMeasurer()
     val density = LocalDensity.current
-    val textWidth = with(density) { options.maxOf { measure.measure(AnnotatedString(label(it)), style).size.width }.toDp() }
     val textHeight = with(density) { options.maxOf { measure.measure(AnnotatedString(label(it)), style).size.height }.toDp() }
     val arrowEndInset = ((SettingsFieldHeight - textHeight) / 2).coerceAtLeast(0.dp)
     val arrowWidth = 8.dp
-    val twoSpaces = with(density) { measure.measure(AnnotatedString("  "), style).size.width.toDp() }
-    val centredStart = (SettingsFieldWidth - textWidth) / 2
-    val latestStart = SettingsFieldWidth - arrowEndInset - arrowWidth - twoSpaces - textWidth
-    val textStart = minOf(centredStart, latestStart).coerceAtLeast(0.dp)
+    val textStart = arrowEndInset
+    val textWidth = (SettingsFieldWidth - textStart - arrowEndInset - arrowWidth).coerceAtLeast(0.dp)
     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         Text(title, Modifier.weight(1f), style = style)
@@ -245,8 +245,8 @@ internal val SettingsFieldHeight = 42.dp
             Box(Modifier.fillMaxWidth().height(SettingsFieldHeight).clip(MaterialTheme.shapes.small)
                 .background(MaterialTheme.colorScheme.secondaryContainer)
                 .clickable(role = Role.Button) { open = !open }, contentAlignment = Alignment.Center) {
-                // Position the longest-label slot once for the whole option group.
-                // Left-align every option to that origin so selection changes never move it.
+                // Match the left text inset to its vertical inset. Reserve arrow space
+                // separately so labels stay left-aligned without overlapping the arrow.
                 Box(Modifier.align(Alignment.CenterStart).padding(start = textStart).width(textWidth),
                     contentAlignment = Alignment.CenterStart) {
                     Text(label(selected), style = style, textAlign = TextAlign.Start,
