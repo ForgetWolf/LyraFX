@@ -98,6 +98,16 @@ private fun SettingsPage(state: PrefsState, update: ((VisualizerConfig) -> Visua
                     }
                 }
             }
+            item(key = "island") {
+                Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                    Row(Modifier.fillMaxWidth().toggleable(value = config.islandEnabled, role = Role.Switch,
+                        onValueChange = { value -> update { it.copy(islandEnabled = value) } }).padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text("超级岛真实采样", Modifier.weight(1f), style = subItemTextStyle())
+                        Switch(checked = config.islandEnabled, onCheckedChange = null)
+                    }
+                }
+            }
             item(key = "color") {
                 SettingsCard("颜色") {
                     Choices("取色方式", ColorMode.entries, config.colorMode,

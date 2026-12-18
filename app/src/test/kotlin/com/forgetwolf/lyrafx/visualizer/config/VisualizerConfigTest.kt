@@ -4,8 +4,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class VisualizerConfigTest {
+    @Test fun oldBackupsKeepIslandDisabled() {
+        val data = VisualizerConfig(enabled = true).encode() - LyraFXKeys.ISLAND
+        assertFalse(VisualizerConfig.decode(data).islandEnabled)
+    }
+
     @Test fun roundTripPreservesAllSettings() {
-        val input = VisualizerConfig(enabled = true, colorMode = ColorMode.FIXED,
+        val input = VisualizerConfig(enabled = true, islandEnabled = true, colorMode = ColorMode.FIXED,
             fixedColor = 0xFF123456.toInt(), backend = CaptureBackend.VISUALIZER,
             layer = DisplayLayer.FOREGROUND, heightPercent = 65, barCount = 48, barWidthPercent = 70)
         assertEquals(input, VisualizerConfig.decode(input.encode()))

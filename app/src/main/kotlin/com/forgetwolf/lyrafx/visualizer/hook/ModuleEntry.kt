@@ -6,6 +6,7 @@ import com.forgetwolf.lyrafx.visualizer.config.LyraFXKeys
 import com.forgetwolf.lyrafx.visualizer.hook.engine.AudioPolicyPrivilegeHooker
 import com.forgetwolf.lyrafx.visualizer.hook.engine.BaseHook
 import com.forgetwolf.lyrafx.visualizer.hook.engine.HookLog
+import com.forgetwolf.lyrafx.visualizer.hook.visualizer.IslandVisualizer
 import com.forgetwolf.lyrafx.visualizer.hook.visualizer.PanelVisualizer
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface
@@ -40,6 +41,7 @@ class ModuleEntry : XposedModule() {
         HookLog.info("LyraFX", "Selected $version adapter; runtime contract validation follows")
         AudioPolicyPrivilegeHooker.install(this, loader, systemServer = false)
         PanelVisualizer.install(this, loader, version)
+        if (version == HyperOsVersion.HYPER4) IslandVisualizer.install(this, loader)
         val engine = BaseHook(this, "LyraFXLifecycle")
         lifecycle = engine.transaction("application") {
             val appClass = loader.loadClass(param.applicationInfo.className ?: "android.app.Application")
@@ -48,7 +50,10 @@ class ModuleEntry : XposedModule() {
                 val application = chain.thisObject as? Application ?: return@after
                 if (appReady || application.packageName != "com.android.systemui") return@after
                 appReady = true
-                reader = LyraFXConfigReader(getRemotePreferences(LyraFXKeys.GROUP), PanelVisualizer::setConfiguration)
+                reader = LyraFXConfigReader(getRemotePreferences(LyraFXKeys.GROUP)) { config ->
+                    PanelVisualizer.setConfiguration(config)
+                    IslandVisualizer.setConfiguration(config)
+                }
                     .also { it.start() }
                 SystemMediaSessions.start(application)
                 PanelVisualizer.activate()

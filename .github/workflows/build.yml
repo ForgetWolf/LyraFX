@@ -1,7 +1,7 @@
 name: Build LyraFX Visualizer
 on:
   push:
-    branches: [main, test]
+    branches: [main, test, test-hyperland]
   workflow_dispatch:
 permissions:
   contents: read

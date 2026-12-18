@@ -282,6 +282,7 @@ object PanelVisualizer {
                     playing = controller != null,
                     bouncer = read(keyguard, "mPrimaryBouncerShowing") as Boolean,
                 )
+                IslandVisualizer.setPanelBlocked(showing || gate.notificationVisible || gate.controlCenterVisible || gate.dozing)
                 if (!gate.capture) {
                     stop()
                     return
@@ -296,6 +297,7 @@ object PanelVisualizer {
                     activeUid != uid
                 ) {
                     stop()
+                    IslandVisualizer.setPanelActive(true)
                     requested = true
                     playingToken = selectedController.sessionToken
                     activeBackend = backend
@@ -310,9 +312,11 @@ object PanelVisualizer {
                 updateColor(selectedController)
             } catch (error: Exception) {
                 stop()
+                IslandVisualizer.setPanelBlocked(true)
                 HookLog.error(TAG, "HyperOS state unavailable; visualizer hidden", error)
             } catch (error: LinkageError) {
                 stop()
+                IslandVisualizer.setPanelBlocked(true)
                 HookLog.error(TAG, "HyperOS state linkage unavailable; visualizer hidden", error)
             }
         }
@@ -464,6 +468,7 @@ object PanelVisualizer {
             spectrum.setRunning(false)
             if (requested) {
                 requested = false
+                IslandVisualizer.setPanelActive(false)
                 playingToken = null
                 activeUid = -1
                 activeCapture?.stop()
