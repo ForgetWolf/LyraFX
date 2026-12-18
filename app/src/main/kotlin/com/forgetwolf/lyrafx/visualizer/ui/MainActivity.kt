@@ -17,7 +17,6 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.lerp
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -84,7 +83,7 @@ private fun SettingsPage(state: PrefsState, update: ((VisualizerConfig) -> Visua
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     Scaffold(modifier = Modifier.dismissOnBlankTap { pickerOpen = false; focus.clearFocus() }
         .nestedScroll(scroll.nestedScrollConnection), topBar = {
-        BalancedTitleBar(scroll)
+        VisualizerTitleBar(scroll)
     }) { insets ->
         LazyColumn(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets).imePadding(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -129,25 +128,15 @@ private fun SettingsPage(state: PrefsState, update: ((VisualizerConfig) -> Visua
     }
 }
 
-/** Match the old 28dp title bottom inset + 16dp list gap on both sides. */
-@Composable private fun BalancedTitleBar(scroll: TopAppBarScrollBehavior) {
-    val density = LocalDensity.current
-    val expandedStyle = MaterialTheme.typography.headlineMedium
-    val collapsedStyle = MaterialTheme.typography.titleLarge
-    val style = lerp(expandedStyle, collapsedStyle, scroll.state.collapsedFraction)
-    val titleHeight = with(density) { expandedStyle.lineHeight.toDp() }
-    val expandedHeight = titleHeight + 44.dp * 2
-    val collapsedHeight = 64.dp
-    val heightLimit = with(density) { (collapsedHeight - expandedHeight).toPx() }
-    SideEffect { scroll.state.heightOffsetLimit = heightLimit }
-    val currentHeight = (expandedHeight + with(density) { scroll.state.heightOffset.toDp() })
-        .coerceIn(collapsedHeight, expandedHeight)
-    Surface {
-        Box(Modifier.fillMaxWidth().windowInsetsPadding(TopAppBarDefaults.windowInsets)
-            .height(currentHeight).padding(horizontal = 16.dp), contentAlignment = Alignment.CenterStart) {
-            Text("LyraFX Visualizer", style = style)
-        }
-    }
+/** Use Material3's native title transition; customize only the expanded height. */
+@Composable private fun VisualizerTitleBar(scroll: TopAppBarScrollBehavior) {
+    val titleLineHeight = MaterialTheme.typography.headlineMedium.lineHeight
+    val expandedHeight = with(LocalDensity.current) { titleLineHeight.toDp() } + 88.dp
+    LargeTopAppBar(
+        title = { Text("LyraFX Visualizer") },
+        expandedHeight = expandedHeight,
+        scrollBehavior = scroll,
+    )
 }
 
 @Composable internal fun subItemTextStyle() = MaterialTheme.typography.bodyLarge.let {
