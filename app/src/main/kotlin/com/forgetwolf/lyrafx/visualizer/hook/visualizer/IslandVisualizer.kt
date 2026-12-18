@@ -7,6 +7,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
+import android.graphics.Rect
+import android.os.SystemClock
+import java.util.Locale
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
@@ -41,6 +44,7 @@ internal object IslandVisualizer {
     private var engine: BaseHook? = null
     private var panelBlocked = true
     private var panelActive = false
+    private var controlCenterVisible = false
     private var capture: AudioPolicyCapture? = null
     private var active: Entry? = null
     private var activeUid = -1
@@ -138,6 +142,13 @@ internal object IslandVisualizer {
         panelBlocked = blocked
         IslandDiagnostics.event("panelBlocked", blocked.toString())
         if (blocked) stopCapture()
+        schedule()
+    }
+
+    fun setControlCenterVisible(visible: Boolean) {
+        if (controlCenterVisible == visible) return
+        controlCenterVisible = visible
+        IslandDiagnostics.event("controlCenterVisible", visible.toString())
         schedule()
     }
 
@@ -239,19 +250,31 @@ internal object IslandVisualizer {
             app.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked != false) false
         else {
             var node: View? = entry.container
-            var big = false
+            var showWave = false
             while (node != null) {
                 if (node.javaClass.name == "miui.systemui.dynamicisland.window.content.DynamicIslandContentView") {
-                    val stateName = reflect.callNullable(node, "getState")?.javaClass?.name
-                    IslandDiagnostics.event("islandState:${System.identityHashCode(entry)}", stateName ?: "null")
-                    big = reflect.callNullable(node, "getState")?.javaClass?.simpleName == "BigIsland"
+                    val state = reflect.callNullable(node, "getState")
+                    IslandDiagnostics.event("islandState:${System.identityHashCode(entry)}", state?.javaClass?.name ?: "null")
+                    // Control centre can present the big music template while the island model
+                    // still calls the item SmallIsland. Never accept the cover-only small module.
+                    showWave = state?.javaClass?.simpleName == "BigIsland" ||
+                        (controlCenterVisible && state?.javaClass?.simpleName == "SmallIsland")
                     break
                 }
                 node = node.parent as? View
             }
-            big
+            showWave && actuallyVisible(entry)
         }
     } catch (_: Exception) { false }
+
+    private fun actuallyVisible(entry: Entry): Boolean {
+        var node: View? = entry.container
+        while (node != null) {
+            if (node.alpha <= 0.01f || node.visibility != View.VISIBLE) return false
+            node = node.parent as? View
+        }
+        return entry.container.getGlobalVisibleRect(entry.visibleBounds) && !entry.visibleBounds.isEmpty
+    }
 
     private fun reconcile() {
         main.removeCallbacks(tick)
@@ -312,6 +335,7 @@ internal object IslandVisualizer {
     }
 
     private class Entry(val holder: Any, val container: FrameLayout, val wave: IslandWaveView) {
+        val visibleBounds = Rect()
         var lastReason = ""
         var uid = -1
         var playing = false
@@ -328,6 +352,12 @@ internal class IslandWaveView(context: Context) : View(context) {
     private var top = Color.WHITE
     private var bottom = Color.WHITE
     private var queued = false
+    private var statsStart = 0L
+    private var statsFrames = 0
+    private val minima = FloatArray(5) { 1f }
+    private val maxima = FloatArray(5)
+    private val sums = DoubleArray(5)
+    private val clipped = IntArray(5)
     private val frame = Runnable { queued = false; invalidate() }
 
     fun palette(a: Int, b: Int) { top = (a and 0x00FFFFFF) or 0x99000000.toInt(); bottom = (b and 0x00FFFFFF) or 0x99000000.toInt(); if (width > 0) shader(); invalidate() }
@@ -335,9 +365,31 @@ internal class IslandWaveView(context: Context) : View(context) {
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) { shader() }
     fun levels(values: FloatArray, count: Int) {
         IslandBands.map(values, count, target)
+        recordRange()
         if (!queued && visibility == VISIBLE) { queued = true; postDelayed(frame, 33L) }
     }
-    fun clear() { removeCallbacks(frame); queued = false; target.fill(0f); shown.fill(0f) }
+    private fun recordRange() {
+        val now = SystemClock.uptimeMillis()
+        if (statsStart == 0L) statsStart = now
+        statsFrames++
+        for (i in 0..4) {
+            minima[i] = minOf(minima[i], target[i]); maxima[i] = maxOf(maxima[i], target[i])
+            sums[i] += target[i].toDouble()
+            if (target[i] >= 0.98f) clipped[i]++
+        }
+        if (now - statsStart < 5000L) return
+        val summary = (0..4).joinToString("; ") { i ->
+            String.format(Locale.ROOT, "b%d min=%.3f mean=%.3f max=%.3f clipped=%.1f%%", i + 1,
+                minima[i], sums[i] / statsFrames, maxima[i], clipped[i] * 100.0 / statsFrames)
+        }
+        IslandDiagnostics.event("fiveBandRange", "frames=$statsFrames windowMs=${now - statsStart}; $summary")
+        resetRange()
+    }
+    private fun resetRange() {
+        statsStart = 0L; statsFrames = 0
+        minima.fill(1f); maxima.fill(0f); sums.fill(0.0); clipped.fill(0)
+    }
+    fun clear() { removeCallbacks(frame); queued = false; target.fill(0f); shown.fill(0f); resetRange() }
     override fun onDetachedFromWindow() { clear(); super.onDetachedFromWindow() }
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)

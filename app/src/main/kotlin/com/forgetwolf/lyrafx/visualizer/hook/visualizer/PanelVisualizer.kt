@@ -282,7 +282,8 @@ object PanelVisualizer {
                     playing = controller != null,
                     bouncer = read(keyguard, "mPrimaryBouncerShowing") as Boolean,
                 )
-                IslandVisualizer.setPanelBlocked(showing || gate.notificationVisible || gate.controlCenterVisible || gate.dozing)
+                IslandVisualizer.setControlCenterVisible(gate.controlCenterVisible)
+                IslandVisualizer.setPanelBlocked(showing || (gate.notificationVisible && !gate.controlCenterVisible) || gate.dozing)
                 if (!gate.capture) {
                     stop()
                     return
