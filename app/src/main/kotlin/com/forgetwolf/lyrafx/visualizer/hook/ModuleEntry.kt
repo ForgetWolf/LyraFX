@@ -69,6 +69,7 @@ class ModuleEntry : XposedModule() {
                 }
                     .also { it.start() }
                 SystemMediaSessions.start(application)
+                IslandVisualizer.activate(application)
                 PanelVisualizer.activate()
             }
         }

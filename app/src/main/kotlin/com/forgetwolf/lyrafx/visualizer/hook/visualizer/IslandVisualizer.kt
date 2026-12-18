@@ -1,5 +1,6 @@
 package com.forgetwolf.lyrafx.visualizer.hook.visualizer
 
+import android.app.Application
 import android.app.KeyguardManager
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -180,12 +181,25 @@ internal object IslandVisualizer {
             entry.uid = uid
             entry.playing = pic == "musicWave"
             if (shown) entry.hostVisible = true
-            initialize(container.context.applicationContext)
             schedule()
         } catch (error: Exception) {
             IslandDiagnostics.error("islandBindError", error)
             remove(holder)
             engine?.failure("bind", error)
+        }
+    }
+
+    fun activate(application: Application) {
+        if (engine == null || context != null) return
+        try {
+            initialize(application)
+            IslandDiagnostics.event("islandApplication", application.packageName)
+            schedule()
+        } catch (error: Exception) {
+            capture?.close()
+            capture = null
+            context = null
+            IslandDiagnostics.error("islandApplicationError", error)
         }
     }
 
@@ -218,10 +232,11 @@ internal object IslandVisualizer {
             }
         }
         report("enabled=${configuration.islandEnabled} panelActive=$panelActive panelBlocked=$panelBlocked hostVisible=${entry.hostVisible} playing=${entry.playing} attached=${entry.container.isAttachedToWindow} shown=${entry.container.isShown}")
-        if (!configuration.islandEnabled || panelActive || panelBlocked || !entry.hostVisible || !entry.playing ||
+        val app = context
+        if (app == null || !configuration.islandEnabled || panelActive || panelBlocked || !entry.hostVisible || !entry.playing ||
             !entry.container.isAttachedToWindow || !entry.container.isShown || entry.container.windowVisibility != View.VISIBLE) false
-        else if (entry.container.context.getSystemService(PowerManager::class.java)?.isInteractive != true ||
-            entry.container.context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked != false) false
+        else if (app.getSystemService(PowerManager::class.java)?.isInteractive != true ||
+            app.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked != false) false
         else {
             var node: View? = entry.container
             var big = false
@@ -241,6 +256,7 @@ internal object IslandVisualizer {
     private fun reconcile() {
         main.removeCallbacks(tick)
         IslandDiagnostics.event("entryCount", entries.size.toString())
+        if (context == null) { stopCapture(); return }
         val next = entries.values.firstOrNull { eligible(it) }
         if (next == null) { stopCapture(); failedUid = -1 }
         else if (active !== next || activeUid != next.uid) {
