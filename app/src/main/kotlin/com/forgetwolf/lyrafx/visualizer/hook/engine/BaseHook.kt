@@ -1,5 +1,6 @@
 package com.forgetwolf.lyrafx.visualizer.hook.engine
 
+import com.forgetwolf.lyrafx.visualizer.hook.IslandDiagnostics
 import android.util.Log
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
@@ -20,6 +21,7 @@ internal class BaseHook(private val module: XposedModule, private val tag: Strin
 
     fun failure(id: String, error: Throwable) {
         if (warned.add(id)) {
+            IslandDiagnostics.error("hookError:$tag:$id", error)
             Log.w(tag, "$id: preserving host behavior (${error.javaClass.simpleName})")
             module.log(Log.ERROR, tag, "$id: preserving host behavior", error)
         }
@@ -31,6 +33,7 @@ internal class BaseHook(private val module: XposedModule, private val tag: Strin
         return try {
             installation.install()
             log("$id: installed ${installation.handles.size} hooks")
+            IslandDiagnostics.event("hook:$tag:$id", "installed ${installation.handles.size}")
             complete = true
             installation
         } catch (error: Exception) {

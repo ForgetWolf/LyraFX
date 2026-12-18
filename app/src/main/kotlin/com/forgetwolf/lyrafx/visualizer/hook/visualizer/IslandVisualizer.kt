@@ -19,6 +19,7 @@ import android.os.Process
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import com.forgetwolf.lyrafx.visualizer.hook.IslandDiagnostics
 import com.forgetwolf.lyrafx.visualizer.config.VisualizerConfig
 import com.forgetwolf.lyrafx.visualizer.hook.engine.BaseHook
 import com.forgetwolf.lyrafx.visualizer.hook.engine.HostAccess
@@ -50,6 +51,7 @@ internal object IslandVisualizer {
     private val tick = Runnable { reconcile() }
 
     fun install(module: XposedModule, host: ClassLoader) {
+        IslandDiagnostics.event("islandInstall", "entered")
         if (engine != null) return
         val hook = BaseHook(module, "LyraFXIsland")
         engine = hook
@@ -58,17 +60,20 @@ internal object IslandVisualizer {
             after(factory.getDeclaredMethod("createClassLoader"), "created") { chain, result ->
                 val owner = chain.thisObject ?: return@after
                 val info = reflect.field(owner, "pluginAppInfo") as ApplicationInfo
+                IslandDiagnostics.event("pluginLoader", info.packageName)
                 if (info.packageName == PLUGIN && result is ClassLoader) main.post { installPlugin(result) }
             }
         }?.let(handles::add)
         try {
             val cache = host.loadClass("com.miui.systemui.plugin.PluginInstanceInjector")
                 .getDeclaredField("sClassLoaders").apply { isAccessible = true }.get(null) as? Map<*, *>
+            IslandDiagnostics.event("pluginCache", "keys=${cache?.keys}")
             (cache?.get(PLUGIN) as? ClassLoader)?.let { loader -> main.post { installPlugin(loader) } }
         } catch (error: Exception) { hook.failure("cached-loader", error) }
     }
 
     private fun installPlugin(loader: ClassLoader) {
+        IslandDiagnostics.event("pluginInstall", "requested already=${loader in installed}")
         if (loader in installed) return
         val hook = engine ?: return
         val handle = hook.transaction("music-plugin") {
@@ -114,12 +119,14 @@ internal object IslandVisualizer {
         } ?: return
         handles += handle
         installed += loader
+        IslandDiagnostics.event("pluginInstall", "installed")
         HookLog.info("LyraFXIsland", "H4 music plugin contracts installed")
     }
 
     fun setConfiguration(config: VisualizerConfig) {
         val changed = configuration.islandEnabled != config.islandEnabled
         configuration = config
+        IslandDiagnostics.event("islandConfig", "enabled=${config.islandEnabled}")
         if (changed) failedUid = -1
         if (!config.islandEnabled) stopCapture()
         schedule()
@@ -128,6 +135,7 @@ internal object IslandVisualizer {
     fun setPanelBlocked(blocked: Boolean) {
         if (panelBlocked == blocked) return
         panelBlocked = blocked
+        IslandDiagnostics.event("panelBlocked", blocked.toString())
         if (blocked) stopCapture()
         schedule()
     }
@@ -135,6 +143,7 @@ internal object IslandVisualizer {
     fun setPanelActive(value: Boolean) {
         if (panelActive == value) return
         panelActive = value
+        IslandDiagnostics.event("panelActive", value.toString())
         if (value) stopCapture()
         schedule()
     }
@@ -143,6 +152,7 @@ internal object IslandVisualizer {
         try {
             val pic = reflect.call(reflect.field(holder, "picInfo"), "getPic") as? String
             val module = reflect.call(holder, "getModule") as? String
+            IslandDiagnostics.event("lastBinding", "module=$module pic=$pic shown=$shown")
             // A small/circular template is artwork, never a spectrum replacement target.
             if (pic != "musicWave" && pic != "musicPause" || module?.contains("small", ignoreCase = true) == true) {
                 remove(holder)
@@ -166,12 +176,14 @@ internal object IslandVisualizer {
                 Entry(holder, container, wave).also { entries[holder] = it }
             }
             if (entry.uid != uid && active === entry) stopCapture()
+            IslandDiagnostics.event("bindingUid", uid.toString())
             entry.uid = uid
             entry.playing = pic == "musicWave"
             if (shown) entry.hostVisible = true
             initialize(container.context.applicationContext)
             schedule()
         } catch (error: Exception) {
+            IslandDiagnostics.error("islandBindError", error)
             remove(holder)
             engine?.failure("bind", error)
         }
@@ -181,8 +193,11 @@ internal object IslandVisualizer {
         if (context != null) return
         context = app
         capture = AudioPolicyCapture(app, { values, count ->
+            IslandDiagnostics.count("spectrumFrames")
+            if ((0 until count).any { values[it] > 0f }) IslandDiagnostics.count("nonzeroFrames")
             active?.takeIf { ready && eligible(it) }?.let { entry -> show(entry); entry.wave.levels(values, count) }
         }, { available ->
+            IslandDiagnostics.event("captureReady", "available=$available uid=$activeUid")
             ready = available
             if (available) active?.let { if (eligible(it)) show(it) else stopCapture() }
             else { failedUid = activeUid; stopCapture() }
@@ -196,6 +211,13 @@ internal object IslandVisualizer {
     }
 
     private fun eligible(entry: Entry): Boolean = try {
+        fun report(reason: String) {
+            if (entry.lastReason != reason) {
+                entry.lastReason = reason
+                IslandDiagnostics.event("gate:${System.identityHashCode(entry)}", reason)
+            }
+        }
+        report("enabled=${configuration.islandEnabled} panelActive=$panelActive panelBlocked=$panelBlocked hostVisible=${entry.hostVisible} playing=${entry.playing} attached=${entry.container.isAttachedToWindow} shown=${entry.container.isShown}")
         if (!configuration.islandEnabled || panelActive || panelBlocked || !entry.hostVisible || !entry.playing ||
             !entry.container.isAttachedToWindow || !entry.container.isShown || entry.container.windowVisibility != View.VISIBLE) false
         else if (entry.container.context.getSystemService(PowerManager::class.java)?.isInteractive != true ||
@@ -205,6 +227,8 @@ internal object IslandVisualizer {
             var big = false
             while (node != null) {
                 if (node.javaClass.name == "miui.systemui.dynamicisland.window.content.DynamicIslandContentView") {
+                    val stateName = reflect.callNullable(node, "getState")?.javaClass?.name
+                    IslandDiagnostics.event("islandState:${System.identityHashCode(entry)}", stateName ?: "null")
                     big = reflect.callNullable(node, "getState")?.javaClass?.simpleName == "BigIsland"
                     break
                 }
@@ -216,12 +240,14 @@ internal object IslandVisualizer {
 
     private fun reconcile() {
         main.removeCallbacks(tick)
+        IslandDiagnostics.event("entryCount", entries.size.toString())
         val next = entries.values.firstOrNull { eligible(it) }
         if (next == null) { stopCapture(); failedUid = -1 }
         else if (active !== next || activeUid != next.uid) {
             stopCapture()
             if (failedUid != next.uid) {
                 active = next; activeUid = next.uid; ready = false
+                IslandDiagnostics.event("captureRequest", next.uid.toString())
                 capture?.start(next.uid)
             }
         }
@@ -231,6 +257,7 @@ internal object IslandVisualizer {
     private fun schedule() { main.removeCallbacks(tick); main.post(tick) }
 
     private fun show(entry: Entry) {
+        IslandDiagnostics.event("renderer", "visible uid=${entry.uid}")
         for (i in 0 until entry.container.childCount) {
             val child = entry.container.getChildAt(i)
             if (child !== entry.wave && child.visibility == View.VISIBLE) {
@@ -269,6 +296,7 @@ internal object IslandVisualizer {
     }
 
     private class Entry(val holder: Any, val container: FrameLayout, val wave: IslandWaveView) {
+        var lastReason = ""
         var uid = -1
         var playing = false
         var hostVisible = true

@@ -12,6 +12,7 @@ import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface
 
 class ModuleEntry : XposedModule() {
+    init { android.util.Log.i("LyraFXDiag", "ModuleEntry constructed pid=${android.os.Process.myPid()}") }
     private var mainSystemUi = false
     private var initialized = false
     private var appReady = false
@@ -19,20 +20,29 @@ class ModuleEntry : XposedModule() {
     private var reader: LyraFXConfigReader? = null
 
     override fun onModuleLoaded(param: XposedModuleInterface.ModuleLoadedParam) {
+        IslandDiagnostics.start(param.processName)
+        IslandDiagnostics.event("moduleLoaded", "entered")
         HookLog.initialize(this)
         mainSystemUi = param.processName == "com.android.systemui"
     }
 
     override fun onSystemServerStarting(param: XposedModuleInterface.SystemServerStartingParam) {
+        IslandDiagnostics.event("systemServer", "starting version=${HyperOsProfile.detect()}")
         if (HyperOsProfile.detect() != HyperOsVersion.UNSUPPORTED) {
             AudioPolicyPrivilegeHooker.install(this, param.classLoader, systemServer = true)
         }
     }
 
+    override fun onPackageReady(param: XposedModuleInterface.PackageReadyParam) {
+        IslandDiagnostics.event("packageReady", "${param.packageName} mainSystemUi=$mainSystemUi initialized=$initialized")
+    }
+
     override fun onPackageLoaded(param: XposedModuleInterface.PackageLoadedParam) {
+        IslandDiagnostics.event("packageLoaded", "${param.packageName} mainSystemUi=$mainSystemUi initialized=$initialized")
         if (initialized || !mainSystemUi || param.packageName != "com.android.systemui") return
         initialized = true
         val version = HyperOsProfile.detect()
+        IslandDiagnostics.event("hyperOsVersion", version.name)
         if (version == HyperOsVersion.UNSUPPORTED) {
             HookLog.warning("LyraFX", "Unsupported or ambiguous HyperOS version; preserving SystemUI")
             return
@@ -47,10 +57,13 @@ class ModuleEntry : XposedModule() {
             val appClass = loader.loadClass(param.applicationInfo.className ?: "android.app.Application")
             val create = appClass.getMethod("onCreate")
             after(create, "created") { chain, _ ->
+                IslandDiagnostics.event("applicationOnCreate", "callback")
                 val application = chain.thisObject as? Application ?: return@after
                 if (appReady || application.packageName != "com.android.systemui") return@after
                 appReady = true
+                IslandDiagnostics.event("applicationReady", application.packageName)
                 reader = LyraFXConfigReader(getRemotePreferences(LyraFXKeys.GROUP)) { config ->
+                    IslandDiagnostics.event("configuration", "panel=${config.enabled} island=${config.islandEnabled}")
                     PanelVisualizer.setConfiguration(config)
                     IslandVisualizer.setConfiguration(config)
                 }
