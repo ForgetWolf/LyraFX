@@ -1,7 +1,6 @@
 package com.forgetwolf.lyrafx.visualizer.hook.visualizer
 
 import android.app.Application
-import android.app.KeyguardManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -50,6 +49,9 @@ internal object IslandVisualizer {
     private var activeUid = -1
     private var failedUid = -1
     private var context: Context? = null
+    private var captureStartedAt = 0L
+    private var awaitingFirstFrame = false
+    private var restoringNative = false
     private var ready = false
     private var topColor = Color.WHITE
     private var bottomColor = Color.WHITE
@@ -92,9 +94,17 @@ internal object IslandVisualizer {
                     "playAnimation", "playBigAnimation" -> intercept(method, name) { chain ->
                         if (Looper.myLooper() != Looper.getMainLooper()) return@intercept chain.proceed()
                         val holder = chain.thisObject ?: return@intercept chain.proceed()
-                        val entry = entries[holder]
-                        if (entry != null && active === entry && ready && entry.wave.visibility == View.VISIBLE && eligible(entry)) null
-                        else chain.proceed()
+                        if (restoringNative) return@intercept chain.proceed()
+                        // Playback may be requested inside bind, before its after-hook runs.
+                        bind(holder, false)
+                        val entry = entries[holder] ?: return@intercept chain.proceed()
+                        if (!entry.playing || failedUid == entry.uid) return@intercept chain.proceed()
+                        entry.requested = true
+                        IslandDiagnostics.event("playbackRequest", "method=$name uid=${entry.uid}")
+                        if (!configuration.islandEnabled) return@intercept chain.proceed()
+                        show(entry) // Own the slot immediately; show static dots until the first PCM frame.
+                        reconcile()
+                        null
                     }
                     "onHidden", "onDetach" -> before(method, name) { chain ->
                         val holder = chain.thisObject ?: return@before
@@ -133,7 +143,7 @@ internal object IslandVisualizer {
         configuration = config
         IslandDiagnostics.event("islandConfig", "enabled=${config.islandEnabled}")
         if (changed) failedUid = -1
-        if (!config.islandEnabled) stopCapture()
+        if (!config.islandEnabled) stopCapture(release = true)
         schedule()
     }
 
@@ -141,7 +151,6 @@ internal object IslandVisualizer {
         if (panelBlocked == blocked) return
         panelBlocked = blocked
         IslandDiagnostics.event("panelBlocked", blocked.toString())
-        if (blocked) stopCapture()
         schedule()
     }
 
@@ -156,7 +165,6 @@ internal object IslandVisualizer {
         if (panelActive == value) return
         panelActive = value
         IslandDiagnostics.event("panelActive", value.toString())
-        if (value) stopCapture()
         schedule()
     }
 
@@ -191,6 +199,14 @@ internal object IslandVisualizer {
             IslandDiagnostics.event("bindingUid", uid.toString())
             entry.uid = uid
             entry.playing = pic == "musicWave"
+            if (!entry.playing) {
+                entry.requested = false
+                if (active === entry) stopCapture()
+                entry.wave.clear()
+                entry.wave.visibility = View.GONE
+                entry.hidden.forEach { (view, visibility) -> view.visibility = visibility }
+                entry.hidden.clear()
+            }
             if (shown) entry.hostVisible = true
             schedule()
         } catch (error: Exception) {
@@ -220,12 +236,21 @@ internal object IslandVisualizer {
         capture = AudioPolicyCapture(app, { values, count ->
             IslandDiagnostics.count("spectrumFrames")
             if ((0 until count).any { values[it] > 0f }) IslandDiagnostics.count("nonzeroFrames")
-            active?.takeIf { ready && eligible(it) }?.let { entry -> show(entry); entry.wave.levels(values, count) }
+            active?.takeIf { ready && eligible(it) }?.let {
+                if (awaitingFirstFrame) {
+                    awaitingFirstFrame = false
+                    IslandDiagnostics.event("firstSpectrumDelayMs", (SystemClock.uptimeMillis() - captureStartedAt).toString())
+                }
+                entries.values.filter { entry -> entry.uid == activeUid && eligible(entry) }.forEach { entry ->
+                    show(entry)
+                    entry.wave.levels(values, count)
+                }
+            }
         }, { available ->
             IslandDiagnostics.event("captureReady", "available=$available uid=$activeUid")
             ready = available
             if (available) active?.let { if (eligible(it)) show(it) else stopCapture() }
-            else { failedUid = activeUid; stopCapture() }
+            else { failedUid = activeUid; stopCapture(release = true) }
         }).also { it.setBarCount(32) }
         app.registerReceiver(object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
@@ -242,29 +267,11 @@ internal object IslandVisualizer {
                 IslandDiagnostics.event("gate:${System.identityHashCode(entry)}", reason)
             }
         }
-        report("enabled=${configuration.islandEnabled} panelActive=$panelActive panelBlocked=$panelBlocked hostVisible=${entry.hostVisible} playing=${entry.playing} attached=${entry.container.isAttachedToWindow} shown=${entry.container.isShown}")
+        report("enabled=${configuration.islandEnabled} requested=${entry.requested} hostVisible=${entry.hostVisible} playing=${entry.playing} attached=${entry.container.isAttachedToWindow} shown=${entry.container.isShown}")
         val app = context
-        if (app == null || !configuration.islandEnabled || panelActive || panelBlocked || !entry.hostVisible || !entry.playing ||
-            !entry.container.isAttachedToWindow || !entry.container.isShown || entry.container.windowVisibility != View.VISIBLE) false
-        else if (app.getSystemService(PowerManager::class.java)?.isInteractive != true ||
-            app.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked != false) false
-        else {
-            var node: View? = entry.container
-            var showWave = false
-            while (node != null) {
-                if (node.javaClass.name == "miui.systemui.dynamicisland.window.content.DynamicIslandContentView") {
-                    val state = reflect.callNullable(node, "getState")
-                    IslandDiagnostics.event("islandState:${System.identityHashCode(entry)}", state?.javaClass?.name ?: "null")
-                    // Control centre can present the big music template while the island model
-                    // still calls the item SmallIsland. Never accept the cover-only small module.
-                    showWave = state?.javaClass?.simpleName == "BigIsland" ||
-                        (controlCenterVisible && state?.javaClass?.simpleName == "SmallIsland")
-                    break
-                }
-                node = node.parent as? View
-            }
-            showWave && actuallyVisible(entry)
-        }
+        app != null && configuration.islandEnabled && entry.requested && entry.hostVisible && entry.playing &&
+            entry.container.isAttachedToWindow && entry.container.isShown && entry.container.windowVisibility == View.VISIBLE &&
+            app.getSystemService(PowerManager::class.java)?.isInteractive == true && actuallyVisible(entry)
     } catch (_: Exception) { false }
 
     private fun actuallyVisible(entry: Entry): Boolean {
@@ -280,13 +287,16 @@ internal object IslandVisualizer {
         main.removeCallbacks(tick)
         IslandDiagnostics.event("entryCount", entries.size.toString())
         if (context == null) { stopCapture(); return }
-        val next = entries.values.firstOrNull { eligible(it) }
+        val next = active?.takeIf { eligible(it) } ?: entries.values.firstOrNull { eligible(it) }
         if (next == null) { stopCapture(); failedUid = -1 }
         else if (active !== next || activeUid != next.uid) {
             stopCapture()
             if (failedUid != next.uid) {
                 active = next; activeUid = next.uid; ready = false
+                captureStartedAt = SystemClock.uptimeMillis()
+                awaitingFirstFrame = true
                 IslandDiagnostics.event("captureRequest", next.uid.toString())
+                show(next)
                 capture?.start(next.uid)
             }
         }
@@ -310,18 +320,24 @@ internal object IslandVisualizer {
         entry.wave.visibility = View.VISIBLE
     }
 
-    private fun stopCapture() {
+    private fun stopCapture(release: Boolean = false) {
         ready = false
+        awaitingFirstFrame = false
         if (active != null) capture?.stop()
         active = null; activeUid = -1
         entries.values.forEach { entry ->
             val wasVisible = entry.wave.visibility == View.VISIBLE
             entry.wave.visibility = View.GONE
             entry.wave.clear()
-            entry.hidden.forEach { (view, visibility) -> view.visibility = visibility }
-            entry.hidden.clear()
-            if (wasVisible && entry.hostVisible && entry.container.isAttachedToWindow && entry.container.isShown) {
-                runCatching { entry.holder.javaClass.getDeclaredMethod("playAnimation").apply { isAccessible = true }.invoke(entry.holder) }
+            if (release) {
+                entry.hidden.forEach { (view, visibility) -> view.visibility = visibility }
+                entry.hidden.clear()
+                if (wasVisible && entry.hostVisible && entry.container.isAttachedToWindow && entry.container.isShown) {
+                    restoringNative = true
+                    try {
+                        runCatching { entry.holder.javaClass.getDeclaredMethod("playAnimation").apply { isAccessible = true }.invoke(entry.holder) }
+                    } finally { restoringNative = false }
+                }
             }
         }
     }
@@ -338,35 +354,37 @@ internal object IslandVisualizer {
         val visibleBounds = Rect()
         var lastReason = ""
         var uid = -1
+        var requested = false
         var playing = false
         var hostVisible = true
         val hidden = IdentityHashMap<View, Int>()
     }
 }
 
-/** Five native-style rounded bars, interpolated at at most 30fps. No Compose in SystemUI. */
+/** Static waiting dots, then five sampled rounded bars drawn on the next display frame. */
 internal class IslandWaveView(context: Context) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val target = FloatArray(5)
     private val shown = FloatArray(5)
     private var top = Color.WHITE
     private var bottom = Color.WHITE
-    private var queued = false
+    private var hasData = false
     private var statsStart = 0L
     private var statsFrames = 0
     private val minima = FloatArray(5) { 1f }
     private val maxima = FloatArray(5)
     private val sums = DoubleArray(5)
     private val clipped = IntArray(5)
-    private val frame = Runnable { queued = false; invalidate() }
 
     fun palette(a: Int, b: Int) { top = (a and 0x00FFFFFF) or 0x99000000.toInt(); bottom = (b and 0x00FFFFFF) or 0x99000000.toInt(); if (width > 0) shader(); invalidate() }
     private fun shader() { paint.shader = LinearGradient(0f, 0f, 0f, height.toFloat().coerceAtLeast(1f), top, bottom, Shader.TileMode.CLAMP) }
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) { shader() }
     fun levels(values: FloatArray, count: Int) {
         IslandBands.map(values, count, target)
+        target.copyInto(shown)
+        hasData = true
         recordRange()
-        if (!queued && visibility == VISIBLE) { queued = true; postDelayed(frame, 33L) }
+        if (visibility == VISIBLE) postInvalidateOnAnimation()
     }
     private fun recordRange() {
         val now = SystemClock.uptimeMillis()
@@ -389,15 +407,14 @@ internal class IslandWaveView(context: Context) : View(context) {
         statsStart = 0L; statsFrames = 0
         minima.fill(1f); maxima.fill(0f); sums.fill(0.0); clipped.fill(0)
     }
-    fun clear() { removeCallbacks(frame); queued = false; target.fill(0f); shown.fill(0f); resetRange() }
+    fun clear() { hasData = false; invalidate(); target.fill(0f); shown.fill(0f); resetRange() }
     override fun onDetachedFromWindow() { clear(); super.onDetachedFromWindow() }
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val barWidth = width / 12f
         val step = width / 5f
         for (i in 0..4) {
-            shown[i] += (target[i] - shown[i]) * 0.55f
-            val barHeight = height * (0.14f + 0.72f * shown[i].coerceIn(0f, 1f))
+            val barHeight = if (hasData) height * (0.14f + 0.72f * shown[i].coerceIn(0f, 1f)) else barWidth
             val x = step * (i + 0.5f)
             canvas.drawRoundRect(x - barWidth / 2, (height - barHeight) / 2, x + barWidth / 2, (height + barHeight) / 2, barWidth / 2, barWidth / 2, paint)
         }

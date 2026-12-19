@@ -20,7 +20,7 @@ internal object IslandDiagnostics {
 
     fun start(process: String) {
         enabled = process == "com.android.systemui"
-        event("build", "hyperland-diag-3-control-center")
+        event("build", "hyperland-diag-4-source-takeover")
         event("process", "$process pid=${Process.myPid()}")
     }
 
