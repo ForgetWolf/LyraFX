@@ -20,7 +20,7 @@ import android.os.Looper
 import android.os.PowerManager
 import android.os.Process
 import android.view.View
-import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.widget.FrameLayout
 import com.forgetwolf.lyrafx.visualizer.hook.IslandDiagnostics
 import com.forgetwolf.lyrafx.visualizer.config.VisualizerConfig
@@ -96,7 +96,7 @@ internal object IslandVisualizer {
                         val holder = chain.thisObject ?: return@intercept chain.proceed()
                         if (restoringNative) return@intercept chain.proceed()
                         // Playback may be requested inside bind, before its after-hook runs.
-                        bind(holder, false)
+                        bind(holder, false, name == "playBigAnimation")
                         val entry = entries[holder] ?: return@intercept chain.proceed()
                         if (!entry.playing || failedUid == entry.uid) return@intercept chain.proceed()
                         entry.requested = true
@@ -133,6 +133,31 @@ internal object IslandVisualizer {
             }
         } ?: return
         handles += handle
+        // A composition requested before takeover may finish loading asynchronously. Block
+        // only owned music views here; unrelated SystemUI Lottie animations stay untouched.
+        hook.transaction("owned-lottie-playback") {
+            val lottie = loader.loadClass("com.airbnb.lottie.LottieAnimationView")
+            val playback = lottie.declaredMethods.filter { it.name in setOf("playAnimation", "resumeAnimation") && it.parameterCount == 0 }
+            check(playback.any { it.name == "playAnimation" }) { "Lottie playAnimation contract unavailable" }
+            for (method in playback) {
+                intercept(method, method.name) { chain ->
+                    if (restoringNative || !configuration.islandEnabled || Looper.myLooper() != Looper.getMainLooper()) {
+                        return@intercept chain.proceed()
+                    }
+                    val native = chain.thisObject ?: return@intercept chain.proceed()
+                    val owner = entries.values.firstOrNull { entry ->
+                        entry.requested && entry.playing && failedUid != entry.uid &&
+                            ((native is View && entry.hidden.containsKey(native)) || listOf("lottieView", "lottieBigView").any { field ->
+                                runCatching { reflect.nullableField(entry.holder, field) === native }.getOrDefault(false)
+                            })
+                    } ?: return@intercept chain.proceed()
+                    reflect.callNullable(native, "cancelAnimation")
+                    show(owner)
+                    IslandDiagnostics.count("blockedNativePlayback")
+                    null
+                }
+            }
+        }?.let(handles::add)
         installed += loader
         IslandDiagnostics.event("pluginInstall", "installed")
         HookLog.info("LyraFXIsland", "H4 music plugin contracts installed")
@@ -168,7 +193,7 @@ internal object IslandVisualizer {
         schedule()
     }
 
-    private fun bind(holder: Any, shown: Boolean) {
+    private fun bind(holder: Any, shown: Boolean, bigRequest: Boolean? = null) {
         try {
             val pic = reflect.call(reflect.field(holder, "picInfo"), "getPic") as? String
             val module = reflect.call(holder, "getModule") as? String
@@ -187,15 +212,23 @@ internal object IslandVisualizer {
             if (uid < 10000) return
             if (entries[holder]?.container !== container) remove(holder)
             val entry = entries[holder] ?: run {
-                val wave = IslandWaveView(container.context).apply { visibility = View.GONE; palette(topColor, bottomColor) }
-                val native = listOf("lottieView", "lottieViewStub", "lottieBigView", "lottieBigViewStub")
-                    .firstNotNullOfOrNull { name -> runCatching { (reflect.nullableField(holder, name) as? View)?.layoutParams as? FrameLayout.LayoutParams }.getOrNull() }
-                val params = native?.takeIf { it.width > 0 && it.height > 0 }?.let { FrameLayout.LayoutParams(it) }
-                    ?: FrameLayout.LayoutParams((20 * container.resources.displayMetrics.density).toInt(), (20 * container.resources.displayMetrics.density).toInt(), android.view.Gravity.CENTER)
+                val wave = IslandWaveView(container.context).apply {
+                    visibility = View.GONE
+                    palette(topColor, bottomColor)
+                    lifecycleChanged = { schedule() }
+                }
+                val params = nativeLayout(holder, container, bigRequest)
                 container.addView(wave, params)
                 Entry(holder, container, wave).also { entries[holder] = it }
             }
-            if (entry.uid != uid && active === entry) stopCapture()
+            if (bigRequest != null) {
+                entry.nativePlayback = if (bigRequest) "playBigAnimation" else "playAnimation"
+                entry.wave.layoutParams = nativeLayout(holder, container, bigRequest)
+            }
+            if (entry.uid != uid) {
+                entry.wave.clear()
+                if (active === entry) stopCapture()
+            }
             IslandDiagnostics.event("bindingUid", uid.toString())
             entry.uid = uid
             entry.playing = pic == "musicWave"
@@ -206,6 +239,7 @@ internal object IslandVisualizer {
                 entry.wave.visibility = View.GONE
                 entry.hidden.forEach { (view, visibility) -> view.visibility = visibility }
                 entry.hidden.clear()
+                entry.nativeStopped = false
             }
             if (shown) entry.hostVisible = true
             schedule()
@@ -214,6 +248,21 @@ internal object IslandVisualizer {
             remove(holder)
             engine?.failure("bind", error)
         }
+    }
+
+    private fun nativeLayout(holder: Any, container: FrameLayout, bigRequest: Boolean?): FrameLayout.LayoutParams {
+        val big = bigRequest ?: ((reflect.call(reflect.field(holder, "picInfo"), "getType") as? Number)?.toInt() == 7)
+        val fields = if (big) listOf("lottieBigView", "lottieBigViewStub") else listOf("lottieView", "lottieViewStub")
+        for (field in fields) {
+            val view = runCatching { reflect.nullableField(holder, field) as? View }.getOrNull()
+            val params = view?.layoutParams as? FrameLayout.LayoutParams
+            if (params != null && params.width > 0 && params.height > 0) return FrameLayout.LayoutParams(params)
+        }
+        val resources = container.resources
+        val id = resources.getIdentifier(if (big) "island_big_icon_size" else "island_fix_icon_size", "dimen", PLUGIN)
+        val size = if (id != 0) resources.getDimensionPixelSize(id)
+            else ((if (big) 26 else 20) * resources.displayMetrics.density).toInt()
+        return FrameLayout.LayoutParams(size, size, android.view.Gravity.CENTER)
     }
 
     fun activate(application: Application) {
@@ -267,7 +316,7 @@ internal object IslandVisualizer {
                 IslandDiagnostics.event("gate:${System.identityHashCode(entry)}", reason)
             }
         }
-        report("enabled=${configuration.islandEnabled} requested=${entry.requested} hostVisible=${entry.hostVisible} playing=${entry.playing} attached=${entry.container.isAttachedToWindow} shown=${entry.container.isShown}")
+        report("enabled=${configuration.islandEnabled} requested=${entry.requested} hostVisible=${entry.hostVisible} playing=${entry.playing} attached=${entry.container.isAttachedToWindow} shown=${entry.container.isShown} size=${entry.container.width}x${entry.container.height} wave=${entry.wave.visibility}")
         val app = context
         app != null && configuration.islandEnabled && entry.requested && entry.hostVisible && entry.playing &&
             entry.container.isAttachedToWindow && entry.container.isShown && entry.container.windowVisibility == View.VISIBLE &&
@@ -300,7 +349,6 @@ internal object IslandVisualizer {
                 capture?.start(next.uid)
             }
         }
-        if (configuration.islandEnabled && entries.isNotEmpty()) main.postDelayed(tick, 200L)
     }
 
     private fun schedule() { main.removeCallbacks(tick); main.post(tick) }
@@ -312,10 +360,15 @@ internal object IslandVisualizer {
             if (child !== entry.wave && child.visibility == View.VISIBLE) {
                 entry.hidden.putIfAbsent(child, child.visibility)
                 child.visibility = View.GONE
-                if (child.javaClass.name == "com.airbnb.lottie.LottieAnimationView") {
-                    runCatching { reflect.callNullable(child, "cancelAnimation") }
-                }
             }
+        }
+        if (!entry.nativeStopped) {
+            for (field in listOf("lottieView", "lottieBigView")) {
+                val native = runCatching { reflect.nullableField(entry.holder, field) }.getOrNull() ?: continue
+                runCatching { reflect.callNullable(native, "cancelAnimation") }
+                    .onFailure { engine?.failure("cancel-native-$field", it) }
+            }
+            entry.nativeStopped = true
         }
         entry.wave.visibility = View.VISIBLE
     }
@@ -327,15 +380,25 @@ internal object IslandVisualizer {
         active = null; activeUid = -1
         entries.values.forEach { entry ->
             val wasVisible = entry.wave.visibility == View.VISIBLE
-            entry.wave.visibility = View.GONE
+            // Keep the owned slot measurable before its first layout. Hiding both the native
+            // children and our replacement can collapse a wrap-content container to zero,
+            // making the visible-rect gate fail forever and preventing capture from starting.
+            val keepSlot = !release && configuration.islandEnabled && entry.requested &&
+                entry.playing && failedUid != entry.uid
+            entry.wave.visibility = if (keepSlot) View.VISIBLE else View.GONE
             entry.wave.clear()
             if (release) {
                 entry.hidden.forEach { (view, visibility) -> view.visibility = visibility }
                 entry.hidden.clear()
+                entry.nativeStopped = false
                 if (wasVisible && entry.hostVisible && entry.container.isAttachedToWindow && entry.container.isShown) {
                     restoringNative = true
                     try {
-                        runCatching { entry.holder.javaClass.getDeclaredMethod("playAnimation").apply { isAccessible = true }.invoke(entry.holder) }
+                        runCatching {
+                            val method = entry.holder.javaClass.declaredMethods.single { it.name == entry.nativePlayback }.apply { isAccessible = true }
+                            if (method.parameterCount == 0) method.invoke(entry.holder)
+                            else method.invoke(entry.holder, reflect.field(entry.holder, "data"))
+                        }
                     } finally { restoringNative = false }
                 }
             }
@@ -354,6 +417,8 @@ internal object IslandVisualizer {
         val visibleBounds = Rect()
         var lastReason = ""
         var uid = -1
+        var nativePlayback = "playAnimation"
+        var nativeStopped = false
         var requested = false
         var playing = false
         var hostVisible = true
@@ -363,6 +428,23 @@ internal object IslandVisualizer {
 
 /** Static waiting dots, then five sampled rounded bars drawn on the next display frame. */
 internal class IslandWaveView(context: Context) : View(context) {
+    var lifecycleChanged: (() -> Unit)? = null
+    private var observedTree: ViewTreeObserver? = null
+    private var lastVisible: Boolean? = null
+    private val bounds = Rect()
+    private val visibilityObserver = ViewTreeObserver.OnPreDrawListener {
+        var visible = isShown && windowVisibility == VISIBLE && getGlobalVisibleRect(bounds) && !bounds.isEmpty
+        var node: View? = this
+        while (visible && node != null) {
+            visible = node.visibility == VISIBLE && node.alpha > 0.01f
+            node = node.parent as? View
+        }
+        if (lastVisible != visible) {
+            lastVisible = visible
+            lifecycleChanged?.invoke()
+        }
+        true
+    }
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val target = FloatArray(5)
     private val shown = FloatArray(5)
@@ -378,7 +460,7 @@ internal class IslandWaveView(context: Context) : View(context) {
 
     fun palette(a: Int, b: Int) { top = (a and 0x00FFFFFF) or 0x99000000.toInt(); bottom = (b and 0x00FFFFFF) or 0x99000000.toInt(); if (width > 0) shader(); invalidate() }
     private fun shader() { paint.shader = LinearGradient(0f, 0f, 0f, height.toFloat().coerceAtLeast(1f), top, bottom, Shader.TileMode.CLAMP) }
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) { shader() }
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) { shader(); lifecycleChanged?.invoke() }
     fun levels(values: FloatArray, count: Int) {
         IslandBands.map(values, count, target)
         target.copyInto(shown)
@@ -408,7 +490,27 @@ internal class IslandWaveView(context: Context) : View(context) {
         minima.fill(1f); maxima.fill(0f); sums.fill(0.0); clipped.fill(0)
     }
     fun clear() { hasData = false; invalidate(); target.fill(0f); shown.fill(0f); resetRange() }
-    override fun onDetachedFromWindow() { clear(); super.onDetachedFromWindow() }
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        lastVisible = null
+        observedTree = viewTreeObserver.also { it.addOnPreDrawListener(visibilityObserver) }
+        lifecycleChanged?.invoke()
+    }
+    override fun onVisibilityChanged(changedView: View, visibility: Int) {
+        super.onVisibilityChanged(changedView, visibility)
+        lifecycleChanged?.invoke()
+    }
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        lifecycleChanged?.invoke()
+    }
+    override fun onDetachedFromWindow() {
+        observedTree?.takeIf { it.isAlive }?.removeOnPreDrawListener(visibilityObserver)
+        observedTree = null
+        clear()
+        super.onDetachedFromWindow()
+        lifecycleChanged?.invoke()
+    }
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val barWidth = width / 12f
