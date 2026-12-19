@@ -21,6 +21,7 @@ import android.os.PowerManager
 import android.os.Process
 import android.view.View
 import android.view.ViewTreeObserver
+import android.view.ViewGroup
 import android.widget.FrameLayout
 import com.forgetwolf.lyrafx.visualizer.hook.SystemMediaSessions
 import com.forgetwolf.lyrafx.visualizer.hook.IslandDiagnostics
@@ -112,15 +113,21 @@ internal object IslandVisualizer {
                         reconcile()
                         null
                     }
-                    "onHidden", "onDetach" -> before(method, name) { chain ->
-                        val holder = chain.thisObject ?: return@before
-                        entries[holder]?.let { entry ->
-                            IslandDiagnostics.trace("holderLifecycle", "method=$name before ${describe(entry)}")
-                            entry.hostVisible = false
-                            reconcile("hidden")
+                    "onHidden", "onDetach" -> {
+                        before(method, name) { chain ->
+                            val holder = chain.thisObject ?: return@before
+                            entries[holder]?.let { entry ->
+                                IslandDiagnostics.trace("holderLifecycle", "method=$name before ${describe(entry)}")
+                                entry.hostVisible = false
+                                reconcile("hidden")
+                            }
+                            if (name == "onDetach") remove(holder, "holder.onDetach")
+                            schedule()
                         }
-                        if (name == "onDetach") remove(holder)
-                        schedule()
+                        after(method, "$name-completed") { chain, _ ->
+                            val holder = chain.thisObject ?: return@after
+                            IslandDiagnostics.trace("holderLifecycle", "method=$name after holder=${System.identityHashCode(holder)} ${entries[holder]?.let { describe(it) } ?: "entryRemoved"}")
+                        }
                     }
                     else -> after(method, name) { chain, _ ->
                         val holder = chain.thisObject ?: return@after
@@ -161,6 +168,7 @@ internal object IslandVisualizer {
                     reflect.callNullable(native, "cancelAnimation")
                     show(owner)
                     IslandDiagnostics.count("blockedNativePlayback")
+                    IslandDiagnostics.trace("nativePlaybackBlocked", "method=${method.name} session=$sessionId ${describe(owner)}")
                     null
                 }
             }
@@ -207,7 +215,7 @@ internal object IslandVisualizer {
             IslandDiagnostics.event("lastBinding", "module=$module pic=$pic shown=$shown")
             // A small/circular template is artwork, never a spectrum replacement target.
             if (pic != "musicWave" && pic != "musicPause" || module?.contains("small", ignoreCase = true) == true) {
-                remove(holder)
+                remove(holder, "template:$module/$pic")
                 return
             }
             val container = reflect.field(holder, "iconContainer") as FrameLayout
@@ -217,7 +225,7 @@ internal object IslandVisualizer {
             val appId = container.context.packageManager.getApplicationInfo(source, 0).uid % 100000
             val uid = extras.getInt("miui.user.id", Process.myUid() / 100000) * 100000 + appId
             if (uid < 10000) return
-            if (entries[holder]?.container !== container) remove(holder)
+            if (entries[holder]?.container !== container) remove(holder, "containerChanged")
             val entry = entries[holder] ?: run {
                 val wave = IslandWaveView(container.context).apply {
                     visibility = View.GONE
@@ -226,17 +234,22 @@ internal object IslandVisualizer {
                 }
                 val params = nativeLayout(holder, container, bigRequest)
                 container.addView(wave, params)
-                Entry(holder, container, wave).also { entries[holder] = it }
+                Entry(holder, container, wave).also { entry ->
+                    entries[holder] = entry
+                    wave.diagnosticContext = { "session=$sessionId activeUid=$activeUid entry=${System.identityHashCode(entry)} holder=${System.identityHashCode(holder)} uid=${entry.uid} delivered=${entry.deliveredSession}/${entry.deliveredFrame}" }
+                    IslandDiagnostics.trace("viewCreated", describe(entry))
+                }
             }
             if (bigRequest != null) {
                 entry.nativePlayback = if (bigRequest) "playBigAnimation" else "playAnimation"
                 entry.wave.layoutParams = nativeLayout(holder, container, bigRequest)
             }
             if (entry.uid != uid) {
-                entry.wave.clear()
+                entry.wave.clear("bindingUid:${entry.uid}->$uid")
                 entry.deliveredSession = -1L
                 entry.deliveredFrame = -1L
                 entry.subscriptionSession = -1L
+                entry.waitingForCache = false
             }
             IslandDiagnostics.event("bindingUid", uid.toString())
             entry.uid = uid
@@ -247,17 +260,21 @@ internal object IslandVisualizer {
             if (!entry.playing) {
                 if (activeUid == uid) stopCapture("pause", origin = "bind.musicPause")
                 entry.requested = false
-                entry.wave.clear()
+                entry.wave.clear("binding.musicPause")
                 entry.wave.visibility = View.GONE
                 entry.hidden.forEach { (view, visibility) -> view.visibility = visibility }
                 entry.hidden.clear()
                 entry.nativeStopped = false
             }
-            if (shown) entry.hostVisible = true
+            if (shown) {
+                entry.hostVisible = true
+                IslandDiagnostics.trace("holderShown", "session=$sessionId ${describe(entry)}")
+            }
             reconcile(if (entry.playing) "bindingChanged" else "pause")
         } catch (error: Exception) {
             IslandDiagnostics.error("islandBindError", error)
-            remove(holder)
+            IslandDiagnostics.trace("bindingFailure", "holder=${System.identityHashCode(holder)} cause=${error.javaClass.name}:${error.message}")
+            remove(holder, "bindingFailure")
             engine?.failure("bind", error)
         }
     }
@@ -307,9 +324,13 @@ internal object IslandVisualizer {
                         IslandDiagnostics.trace("firstSpectrum", "session=$sessionId uid=$activeUid delayMs=${SystemClock.uptimeMillis() - captureStartedAt}")
                         IslandDiagnostics.event("firstSpectrumDelayMs", "session=$sessionId uid=$activeUid delay=${SystemClock.uptimeMillis() - captureStartedAt}")
                     }
-                    spectrum.update(activeUid, sessionId, values, count)
+                    if (!spectrum.update(activeUid, sessionId, values, count)) {
+                        IslandDiagnostics.trace("cacheUpdateRejected", "session=$sessionId uid=$activeUid count=$count frame=${spectrum.sequence}")
+                    }
                     subscribers.forEach { deliverLatest(it) }
                 }
+            } else {
+                IslandDiagnostics.count("islandFramesIgnoredNotReady")
             }
         }, { available ->
             IslandDiagnostics.event("captureReady", "session=$sessionId available=$available uid=$activeUid")
@@ -317,9 +338,10 @@ internal object IslandVisualizer {
             ready = available
             if (available) reconcile("ready")
             else { failedUid = activeUid; stopCapture("captureFailed", release = true, origin = "capture.onReady") }
-        }).also { it.setBarCount(32) }
+        }, diagnosticTag = "island").also { it.setBarCount(32) }
         app.registerReceiver(object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
+                IslandDiagnostics.trace("screenBroadcast", "action=${intent.action} interactive=${context.getSystemService(PowerManager::class.java)?.isInteractive}")
                 if (intent.action == Intent.ACTION_SCREEN_OFF) stopCapture("screenOff", origin = "screenReceiver")
                 schedule()
             }
@@ -338,7 +360,7 @@ internal object IslandVisualizer {
         app != null && configuration.islandEnabled && entry.requested && entry.hostVisible && entry.playing && entry.uid !in pausedUids &&
             entry.container.isAttachedToWindow && entry.container.isShown && entry.container.windowVisibility == View.VISIBLE &&
             app.getSystemService(PowerManager::class.java)?.isInteractive == true && actuallyVisible(entry)
-    } catch (_: Exception) { false }
+    } catch (error: Exception) { IslandDiagnostics.error("eligibilityError", error); false }
 
     private fun actuallyVisible(entry: Entry): Boolean {
         var node: View? = entry.container
@@ -354,7 +376,7 @@ internal object IslandVisualizer {
         IslandDiagnostics.event("entryCount", entries.size.toString())
         if (context == null) { stopCapture("notInitialized", origin = "reconcile:$reason"); return }
         val visible = entries.values.filter { eligible(it) }
-        val decision = "uid=$activeUid visible=${visible.map { System.identityHashCode(it) }.sorted()} entries=${entries.values.map { describe(it) }.sorted()}"
+        val decision = "interactive=${context?.getSystemService(PowerManager::class.java)?.isInteractive} uid=$activeUid visible=${visible.map { System.identityHashCode(it) }.sorted()} entries=${entries.values.map { describe(it) }.sorted()}"
         if (lastDecision != decision) {
             lastDecision = decision
             IslandDiagnostics.trace("visibilityDecision", "session=$sessionId reason=$reason $decision")
@@ -394,7 +416,15 @@ internal object IslandVisualizer {
         show(entry)
         if (entry.wave.hasSamples && entry.deliveredSession == sessionId && entry.deliveredFrame == spectrum.sequence) return
         val count = spectrum.copyLatest(activeUid, sessionId, latest)
-        if (count == 0) return
+        if (count == 0) {
+            if (!entry.waitingForCache) IslandDiagnostics.trace("cacheMiss", "session=$sessionId cacheFrame=${spectrum.sequence} ${describe(entry)}")
+            entry.waitingForCache = true
+            return
+        }
+        if (entry.waitingForCache || !entry.wave.hasSamples || entry.deliveredSession != sessionId) {
+            IslandDiagnostics.trace("cacheDelivered", "session=$sessionId frame=${spectrum.sequence} count=$count ${describe(entry)}")
+        }
+        entry.waitingForCache = false
         entry.wave.levels(latest, count)
         entry.deliveredSession = sessionId
         entry.deliveredFrame = spectrum.sequence
@@ -407,6 +437,7 @@ internal object IslandVisualizer {
         for (i in 0 until entry.container.childCount) {
             val child = entry.container.getChildAt(i)
             if (child !== entry.wave && child.visibility == View.VISIBLE) {
+                IslandDiagnostics.trace("nativeChildHidden", "session=$sessionId entry=${System.identityHashCode(entry)} child=${System.identityHashCode(child)} type=${child.javaClass.name}")
                 entry.hidden.putIfAbsent(child, child.visibility)
                 child.visibility = View.GONE
             }
@@ -440,10 +471,11 @@ internal object IslandVisualizer {
             val keepSlot = !release && configuration.islandEnabled && entry.requested &&
                 entry.playing && failedUid != entry.uid
             entry.wave.visibility = if (keepSlot) View.VISIBLE else View.GONE
-            entry.wave.clear()
+            entry.wave.clear("stop:$reason origin=$origin release=$release")
             entry.deliveredSession = -1L
             entry.deliveredFrame = -1L
             entry.subscriptionSession = -1L
+            entry.waitingForCache = false
             if (release) {
                 entry.hidden.forEach { (view, visibility) -> view.visibility = visibility }
                 entry.hidden.clear()
@@ -462,9 +494,9 @@ internal object IslandVisualizer {
         }
     }
 
-    private fun remove(holder: Any) {
+    private fun remove(holder: Any, reason: String = "holderDetachOrBindError") {
         val entry = entries[holder] ?: return
-        IslandDiagnostics.trace("subscriberRemoved", "session=$sessionId ${describe(entry)}")
+        IslandDiagnostics.trace("subscriberRemoved", "session=$sessionId reason=$reason ${describe(entry)}")
         entry.hidden.forEach { (view, visibility) -> view.visibility = visibility }
         entries.remove(holder)
         entry.container.removeView(entry.wave)
@@ -473,11 +505,12 @@ internal object IslandVisualizer {
 
     private fun describe(entry: Entry): String = runCatching {
         val view = entry.container
-        "id=${System.identityHashCode(entry)} holder=${System.identityHashCode(entry.holder)} uid=${entry.uid} pkg=${entry.sourcePackage} playing=${entry.playing} requested=${entry.requested} host=${entry.hostVisible} attached=${view.isAttachedToWindow} shown=${view.isShown} window=${view.windowVisibility} rect=${actuallyVisible(entry)} size=${view.width}x${view.height} alpha=${view.alpha} pausedUid=${entry.uid in pausedUids}"
+        "id=${System.identityHashCode(entry)} holder=${System.identityHashCode(entry.holder)} uid=${entry.uid} pkg=${entry.sourcePackage} playing=${entry.playing} requested=${entry.requested} host=${entry.hostVisible} attached=${view.isAttachedToWindow} shown=${view.isShown} window=${view.windowVisibility} rect=${actuallyVisible(entry)} size=${view.width}x${view.height} alpha=${view.alpha} wave=${entry.wave.diagnosticSnapshot(timing = false)} pausedUid=${entry.uid in pausedUids}"
     }.getOrElse { "id=${System.identityHashCode(entry)} snapshotError=${it.javaClass.simpleName}" }
 
     private class Entry(val holder: Any, val container: FrameLayout, val wave: IslandWaveView) {
         val visibleBounds = Rect()
+        var waitingForCache = false
         var lastReason = ""
         var uid = -1
         var sourcePackage = ""
@@ -496,6 +529,39 @@ internal object IslandVisualizer {
 /** Static waiting dots, then five sampled rounded bars drawn on the next display frame. */
 internal class IslandWaveView(context: Context) : View(context) {
     var lifecycleChanged: (() -> Unit)? = null
+    var diagnosticContext: (() -> String)? = null
+    private var receivedFrames = 0L
+    private var lastLevelAt = 0L
+    private var lastDrawAt = 0L
+    private var lastDrawMode: String? = null
+    private var lastClearReason: String? = null
+    private var lastChildren: Int? = null
+    private var drawAfterVisibility = true
+    private var summaryAt = 0L
+    private var draws = 0
+    private var maxDrawGap = 0L
+    private var maxLevelGap = 0L
+    private var minLevel = 1f
+    private var maxLevel = 0f
+    private fun diagnostic(name: String, details: String) {
+        IslandDiagnostics.trace(name, "view=${System.identityHashCode(this)} ${diagnosticContext?.invoke().orEmpty()} $details")
+    }
+    fun diagnosticSnapshot(timing: Boolean = true): String {
+        val clock = if (timing) " frames=$receivedFrames ageMs=${if (lastLevelAt == 0L) -1L else SystemClock.uptimeMillis() - lastLevelAt}" else ""
+        return "${System.identityHashCode(this)}(data=$hasData visibility=$visibility attached=$isAttachedToWindow size=${width}x$height$clock)"
+    }
+    private fun geometry(): String {
+        val rect = Rect()
+        val visible = getGlobalVisibleRect(rect)
+        val ancestors = ArrayList<String>()
+        var node: View? = this
+        while (node != null && ancestors.size < 16) {
+            val current = node
+            ancestors += "${current.javaClass.simpleName}#${System.identityHashCode(current)}(v=${current.visibility},a=${current.alpha},size=${current.width}x${current.height},xy=${current.x}/${current.y},clip=${current.clipBounds})"
+            node = current.parent as? View
+        }
+        return "shown=$isShown window=$windowVisibility rect=$visible/$rect chain=$ancestors"
+    }
     private var observedTree: ViewTreeObserver? = null
     private var lastVisible: Boolean? = null
     private val bounds = Rect()
@@ -506,8 +572,28 @@ internal class IslandWaveView(context: Context) : View(context) {
             visible = node.visibility == VISIBLE && node.alpha > 0.01f
             node = node.parent as? View
         }
+        val group = parent as? ViewGroup
+        if (group != null) {
+            var fingerprint = group.childCount
+            for (i in 0 until group.childCount) {
+                val child = group.getChildAt(i)
+                fingerprint = 31 * fingerprint + System.identityHashCode(child)
+                fingerprint = 31 * fingerprint + child.visibility
+                fingerprint = 31 * fingerprint + if (child.alpha <= 0.01f) 0 else 1
+            }
+            if (lastChildren != fingerprint) {
+                lastChildren = fingerprint
+                val children = (0 until group.childCount).joinToString { i ->
+                    val child = group.getChildAt(i)
+                    "${child.javaClass.simpleName}#${System.identityHashCode(child)}(v=${child.visibility},alpha=${child.alpha},size=${child.width}x${child.height})"
+                }
+                diagnostic("waveSiblingState", "children=[$children]")
+            }
+        }
         if (lastVisible != visible) {
+            if (visible) drawAfterVisibility = true
             lastVisible = visible
+            diagnostic("wavePreDrawVisibility", "visible=$visible ${geometry()}")
             lifecycleChanged?.invoke()
         }
         true
@@ -528,9 +614,19 @@ internal class IslandWaveView(context: Context) : View(context) {
 
     fun palette(a: Int, b: Int) { top = (a and 0x00FFFFFF) or 0x99000000.toInt(); bottom = (b and 0x00FFFFFF) or 0x99000000.toInt(); if (width > 0) shader(); invalidate() }
     private fun shader() { paint.shader = LinearGradient(0f, 0f, 0f, height.toFloat().coerceAtLeast(1f), top, bottom, Shader.TileMode.CLAMP) }
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) { shader(); lifecycleChanged?.invoke() }
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        shader()
+        diagnostic("waveSize", "old=${oldw}x$oldh new=${w}x$h")
+        lifecycleChanged?.invoke()
+    }
     fun levels(values: FloatArray, count: Int) {
+        val now = SystemClock.uptimeMillis()
+        if (lastLevelAt != 0L) maxLevelGap = maxOf(maxLevelGap, now - lastLevelAt)
+        if (!hasData) diagnostic("waveFirstData", "count=$count gapMs=${if (lastLevelAt == 0L) -1L else now - lastLevelAt} ${geometry()}")
+        lastLevelAt = now
+        receivedFrames++
         IslandBands.map(values, count, target)
+        for (level in target) { minLevel = minOf(minLevel, level); maxLevel = maxOf(maxLevel, level) }
         target.copyInto(shown)
         hasData = true
         recordRange()
@@ -557,30 +653,61 @@ internal class IslandWaveView(context: Context) : View(context) {
         statsStart = 0L; statsFrames = 0
         minima.fill(1f); maxima.fill(0f); sums.fill(0.0); clipped.fill(0)
     }
-    fun clear() { hasData = false; invalidate(); target.fill(0f); shown.fill(0f); resetRange() }
+    fun clear(reason: String) {
+        if (hasData || lastClearReason != reason) diagnostic("waveClear", "reason=$reason hadData=$hasData frames=$receivedFrames ${geometry()}")
+        lastClearReason = reason
+        hasData = false; invalidate(); target.fill(0f); shown.fill(0f); resetRange()
+    }
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         lastVisible = null
+        drawAfterVisibility = true
+        diagnostic("waveAttached", geometry())
         observedTree = viewTreeObserver.also { it.addOnPreDrawListener(visibilityObserver) }
         lifecycleChanged?.invoke()
     }
     override fun onVisibilityChanged(changedView: View, visibility: Int) {
         super.onVisibilityChanged(changedView, visibility)
+        diagnostic("waveVisibility", "changed=${System.identityHashCode(changedView)} value=$visibility")
         lifecycleChanged?.invoke()
     }
     override fun onWindowVisibilityChanged(visibility: Int) {
         super.onWindowVisibilityChanged(visibility)
+        diagnostic("waveWindowVisibility", "value=$visibility")
         lifecycleChanged?.invoke()
     }
     override fun onDetachedFromWindow() {
         observedTree?.takeIf { it.isAlive }?.removeOnPreDrawListener(visibilityObserver)
         observedTree = null
-        clear()
+        diagnostic("waveDetached", geometry())
+        clear("viewDetached")
         super.onDetachedFromWindow()
         lifecycleChanged?.invoke()
     }
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        val now = SystemClock.uptimeMillis()
+        val peak = shown.maxOrNull() ?: 0f
+        val mode = when {
+            !hasData -> "waitingDots"
+            peak <= 0.0001f -> "sampledZero"
+            peak <= 0.05f -> "sampledLow"
+            height * (0.14f + 0.72f * peak) <= width / 12f * 1.25f -> "sampledNearDots"
+            else -> "spectrum"
+        }
+        if (lastDrawMode != mode || drawAfterVisibility) {
+            diagnostic("waveDrawMode", "previous=$lastDrawMode mode=$mode afterVisible=$drawAfterVisibility levels=${shown.contentToString()} ${diagnosticSnapshot()} ${geometry()}")
+            lastDrawMode = mode
+            drawAfterVisibility = false
+        }
+        if (lastDrawAt != 0L) maxDrawGap = maxOf(maxDrawGap, now - lastDrawAt)
+        lastDrawAt = now
+        draws++
+        if (summaryAt == 0L) summaryAt = now
+        if (now - summaryAt >= 5000L) {
+            diagnostic("waveDrawSummary", "mode=$mode draws=$draws frames=$receivedFrames maxDrawGapMs=$maxDrawGap maxLevelGapMs=$maxLevelGap min=$minLevel max=$maxLevel ${diagnosticSnapshot()}")
+            summaryAt = now; draws = 0; maxDrawGap = 0L; maxLevelGap = 0L; minLevel = 1f; maxLevel = 0f
+        }
         val barWidth = width / 12f
         val step = width / 5f
         for (i in 0..4) {

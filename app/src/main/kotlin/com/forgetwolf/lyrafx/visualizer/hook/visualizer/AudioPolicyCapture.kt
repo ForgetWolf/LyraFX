@@ -9,6 +9,8 @@ import android.media.AudioRecord
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
+import android.os.SystemClock
+import com.forgetwolf.lyrafx.visualizer.hook.IslandDiagnostics
 import com.forgetwolf.lyrafx.visualizer.hook.visualizer.SpectrumLimits
 import com.forgetwolf.lyrafx.visualizer.hook.engine.AudioPolicyPrivilegeHooker
 import com.forgetwolf.lyrafx.visualizer.hook.engine.HookLog
@@ -26,6 +28,7 @@ internal class AudioPolicyCapture(
     private val context: Context,
     private val onLevels: (FloatArray, Int) -> Unit,
     private val onReady: (Boolean) -> Unit,
+    private val diagnosticTag: String? = null,
 ) : SpectrumCapture {
 
     private val main = Handler(Looper.getMainLooper())
@@ -40,6 +43,14 @@ internal class AudioPolicyCapture(
     private val lock = Any()
     private val latest = FloatArray(SpectrumLimits.MAX_BAR_COUNT)
     private val delivery = FloatArray(SpectrumLimits.MAX_BAR_COUNT)
+    private var pendingAt = 0L
+    private var lastDeliveryAt = 0L
+    private var lastDeliveryWarningAt = 0L
+    @Volatile private var coalescedFrames = 0L
+    @Volatile private var maxQueueDelay = 0L
+    private fun diagnostic(event: String, details: String) {
+        if (diagnosticTag != null) IslandDiagnostics.trace(event, "capture=${System.identityHashCode(this)} tag=$diagnosticTag generation=${generation.get()} $details")
+    }
     private var pending = false
     private var pendingGeneration = 0
     private var pendingCount = SpectrumLimits.DEFAULT_BAR_COUNT
@@ -50,13 +61,30 @@ internal class AudioPolicyCapture(
     private val deliver = Runnable {
         val ticket: Int
         val count: Int
+        val queuedAt: Long
         synchronized(lock) {
             count = pendingCount
             latest.copyInto(delivery, endIndex = count)
             ticket = pendingGeneration
+            queuedAt = pendingAt
             pending = false
         }
-        if (!closed && generation.get() == ticket) onLevels(delivery, count)
+        if (!closed && generation.get() == ticket) {
+            if (diagnosticTag != null) {
+                val now = SystemClock.uptimeMillis()
+                val delay = now - queuedAt
+                maxQueueDelay = maxOf(maxQueueDelay, delay)
+                val gap = if (lastDeliveryAt == 0L) 0L else now - lastDeliveryAt
+                if ((delay > 120L || gap > 120L) && now - lastDeliveryWarningAt > 1000L) {
+                    diagnostic("captureDeliveryGap", "ticket=$ticket queueMs=$delay gapMs=$gap coalesced=$coalescedFrames")
+                    lastDeliveryWarningAt = now
+                }
+                lastDeliveryAt = now
+            }
+            onLevels(delivery, count)
+        } else if (diagnosticTag != null) {
+            IslandDiagnostics.count("islandStaleLevelCallbacks")
+        }
     }
 
     override fun setBarCount(count: Int) {
@@ -71,6 +99,8 @@ internal class AudioPolicyCapture(
             main.post { if (!closed && generation.get() == ticket) onReady(false) }
             return
         }
+        diagnostic("policyStartRequested", "uid=$uid ticket=$ticket")
+        lastDeliveryAt = 0L
         val session = Session(uid, ticket)
         activeSession = session
         session.start()
@@ -83,6 +113,7 @@ internal class AudioPolicyCapture(
         synchronized(lock) { pending = false }
         val current = activeSession
         activeSession = null
+        if (current != null) diagnostic("policyStopRequested", "session=${current.identity()}")
         current?.cancel()
     }
 
@@ -101,6 +132,7 @@ internal class AudioPolicyCapture(
         private val cancelled = AtomicBoolean(false)
         private val recordLock = Any()
         private var record: AudioRecord? = null
+        fun identity(): String = "uid=$uid ticket=$ticket cancelled=${cancelled.get()}"
         fun start() { captureExecutor.execute(this) }
 
         fun cancel() {
@@ -113,7 +145,8 @@ internal class AudioPolicyCapture(
         }
 
         override fun run() {
-            if (cancelled.get()) return
+            if (cancelled.get()) { diagnostic("policyCancelledBeforeRun", identity()); return }
+            diagnostic("policyWorkerStarted", identity())
             var started = false
             try {
                 Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
@@ -127,16 +160,18 @@ internal class AudioPolicyCapture(
                     if (cause !is Exception && cause !is LinkageError) throw cause
                     if (cancelled.get()) return
                     if (started) throw cause
+                    diagnostic("policyRetry", "${identity()} cause=${cause.javaClass.simpleName}:${cause.message}")
                     HookLog.warning(TAG, "Privileged AudioPolicy rejected uid=$uid (${cause.javaClass.simpleName}); retrying unprivileged")
                     attempt(manager, privileged = false, onStarted = { started = true })
                 }
             } catch (error: Exception) {
                 val cause = unwrap(error)
                 if (cause !is Exception && cause !is LinkageError) throw cause
-                if (!cancelled.get()) HookLog.error(TAG, "AudioPolicy session failed uid=$uid", cause)
+                if (!cancelled.get()) { diagnostic("policyFailure", "${identity()} cause=${cause.javaClass.simpleName}:${cause.message}"); HookLog.error(TAG, "AudioPolicy session failed uid=$uid", cause) }
             } catch (error: LinkageError) {
-                if (!cancelled.get()) HookLog.error(TAG, "AudioPolicy linkage unavailable uid=$uid", error)
+                if (!cancelled.get()) { diagnostic("policyFailure", "${identity()} cause=${error.javaClass.simpleName}:${error.message}"); HookLog.error(TAG, "AudioPolicy linkage unavailable uid=$uid", error) }
             } finally {
+                diagnostic("policyWorkerFinished", identity())
                 notifyReady(false)
             }
         }
@@ -192,6 +227,7 @@ internal class AudioPolicyCapture(
                 val result = AudioManager::class.java.getMethod("registerAudioPolicy", pClass).invoke(manager, policy) as Int
                 check(result == 0) { "registerAudioPolicy returned $result" }
                 registered = true
+                diagnostic("policyRegistered", "${identity()} privileged=$privileged")
 
                 val sink = pClass.getMethod("createAudioRecordSink", mixClass).invoke(policy, mix) as AudioRecord?
                     ?: error("createAudioRecordSink returned null")
@@ -211,6 +247,7 @@ internal class AudioPolicyCapture(
                 if (!startedOk) return
 
                 onStarted()
+                diagnostic("policyRecordStarted", "${identity()} record=${System.identityHashCode(sink)} privileged=$privileged")
                 notifyReady(true)
                 HookLog.info(TAG, "AudioPolicy capture active uid=$uid privileged=$privileged")
 
@@ -218,10 +255,37 @@ internal class AudioPolicyCapture(
                 val levels = FloatArray(SpectrumLimits.MAX_BAR_COUNT)
                 val fft = PcmFftEngine(AudioPolicyPrivilegeHooker.SAMPLE_RATE)
 
+                var summaryAt = SystemClock.uptimeMillis()
+                var reads = 0L
+                var zeroReads = 0L
+                var maxReadMs = 0L
+                var peak = 0
+                var firstRead = true
+                var firstNonzero = true
                 while (!cancelled.get() && generation.get() == ticket) {
+                    val readAt = if (diagnosticTag != null) SystemClock.uptimeMillis() else 0L
                     val read = sink.read(readBuf, 0, readBuf.size, AudioRecord.READ_BLOCKING)
                     if (cancelled.get() || generation.get() != ticket) break
                     check(read > 0) { "AudioRecord.read returned $read" }
+                    if (diagnosticTag != null) {
+                        val now = SystemClock.uptimeMillis()
+                        maxReadMs = maxOf(maxReadMs, now - readAt)
+                        var currentPeak = 0
+                        for (i in 0 until read) currentPeak = maxOf(currentPeak, kotlin.math.abs(readBuf[i].toInt()))
+                        reads++
+                        if (currentPeak == 0) zeroReads++
+                        peak = maxOf(peak, currentPeak)
+                        if (firstRead || (firstNonzero && currentPeak > 0)) {
+                            diagnostic("policyFirstRead", "${identity()} first=$firstRead firstNonzero=${currentPeak > 0 && firstNonzero} samples=$read peak=$currentPeak readMs=${now - readAt}")
+                            firstRead = false
+                            if (currentPeak > 0) firstNonzero = false
+                        }
+                        if (now - summaryAt >= 5000L) {
+                            val merged = synchronized(lock) { coalescedFrames }
+                            diagnostic("policyReadSummary", "${identity()} windowMs=${now - summaryAt} reads=$reads zeroReads=$zeroReads peak=$peak maxReadMs=$maxReadMs maxQueueMs=$maxQueueDelay coalescedTotal=$merged")
+                            summaryAt = now; reads = 0; zeroReads = 0; peak = 0; maxReadMs = 0L
+                        }
+                    }
                     val count = barCount
                     fft.process(readBuf, read, levels, count)
                     synchronized(lock) {
@@ -231,8 +295,9 @@ internal class AudioPolicyCapture(
                         pendingGeneration = ticket
                         if (!pending) {
                             pending = true
+                            pendingAt = if (diagnosticTag != null) SystemClock.uptimeMillis() else 0L
                             main.post(deliver)
-                        }
+                        } else if (diagnosticTag != null) { coalescedFrames++ }
                     }
                 }
             } finally {
@@ -244,18 +309,23 @@ internal class AudioPolicyCapture(
                         runCatching { current.release() }
                     }
                 }
+                diagnostic("policyRecordReleased", identity())
                 if (registered && policy != null && policyClass != null) {
                     runCatching {
                         AudioManager::class.java.getMethod("unregisterAudioPolicy", policyClass)
                             .invoke(manager, policy)
-                    }
+                    }.onSuccess { diagnostic("policyUnregistered", identity()) }
+                        .onFailure { diagnostic("policyUnregisterFailed", "${identity()} cause=${it.javaClass.simpleName}:${it.message}") }
                 }
             }
         }
 
         private fun notifyReady(ready: Boolean) {
+            val postedAt = SystemClock.uptimeMillis()
             main.post {
-                if (!closed && generation.get() == ticket) onReady(ready)
+                val accepted = !closed && generation.get() == ticket
+                diagnostic("policyReadyDispatch", "${identity()} available=$ready accepted=$accepted queueMs=${SystemClock.uptimeMillis() - postedAt}")
+                if (accepted) onReady(ready)
             }
         }
 

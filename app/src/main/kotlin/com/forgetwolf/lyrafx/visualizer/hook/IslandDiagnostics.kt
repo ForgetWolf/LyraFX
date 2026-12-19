@@ -26,7 +26,7 @@ internal object IslandDiagnostics {
 
     fun start(process: String) {
         enabled = process == "com.android.systemui"
-        event("build", "hyperland-diag-8-event-history")
+        event("build", "hyperland-diag-9-render-pipeline")
         event("process", "$process pid=${Process.myPid()}")
     }
 
@@ -41,7 +41,7 @@ internal object IslandDiagnostics {
     fun trace(name: String, details: String) {
         if (!enabled) return
         synchronized(history) {
-            if (history.size == 256) { history.removeFirst(); droppedEvents++ }
+            if (history.size == 1024) { history.removeFirst(); droppedEvents++ }
             history.addLast(Event(++eventSequence, SystemClock.elapsedRealtime(), name.take(80), details.take(3000)))
         }
         flush(250)
@@ -67,6 +67,7 @@ internal object IslandDiagnostics {
                         .put("event", entry.name).put("details", entry.details))
                 }
                 val data = JSONObject().put("pid", Process.myPid()).put("updatedAt", System.currentTimeMillis())
+                    .put("elapsedRealtimeMs", SystemClock.elapsedRealtime()).put("uptimeMs", SystemClock.uptimeMillis())
                     .put("history", timeline).put("historyDropped", dropped)
                     .put("state", JSONObject(state.toMap()))
                     .put("counters", JSONObject(counters.mapValues { it.value.get() }))
