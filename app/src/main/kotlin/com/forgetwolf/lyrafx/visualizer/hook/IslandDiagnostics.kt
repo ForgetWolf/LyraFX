@@ -1,5 +1,7 @@
 package com.forgetwolf.lyrafx.visualizer.hook
 
+import android.os.SystemClock
+import org.json.JSONArray
 import android.os.Process
 import android.util.Log
 import org.json.JSONObject
@@ -12,6 +14,10 @@ import java.util.concurrent.atomic.AtomicLong
 
 /** Temporary test-branch diagnostics. No metadata, PCM, or cross-app communication. */
 internal object IslandDiagnostics {
+    private data class Event(val sequence: Long, val elapsedMs: Long, val name: String, val details: String)
+    private val history = ArrayDeque<Event>()
+    private var eventSequence = 0L
+    private var droppedEvents = 0L
     private val state = ConcurrentHashMap<String, String>()
     private val counters = ConcurrentHashMap<String, AtomicLong>()
     private val queued = AtomicBoolean()
@@ -20,7 +26,7 @@ internal object IslandDiagnostics {
 
     fun start(process: String) {
         enabled = process == "com.android.systemui"
-        event("build", "hyperland-diag-7-uid-session")
+        event("build", "hyperland-diag-8-event-history")
         event("process", "$process pid=${Process.myPid()}")
     }
 
@@ -28,6 +34,16 @@ internal object IslandDiagnostics {
         val bounded = value.take(1200)
         if (state.put(key, bounded) == bounded) return
         Log.i("LyraFXDiag", "$key=$bounded")
+        flush(250)
+    }
+
+    /** Only lifecycle/state changes belong here, never individual PCM or spectrum frames. */
+    fun trace(name: String, details: String) {
+        if (!enabled) return
+        synchronized(history) {
+            if (history.size == 256) { history.removeFirst(); droppedEvents++ }
+            history.addLast(Event(++eventSequence, SystemClock.elapsedRealtime(), name.take(80), details.take(3000)))
+        }
         flush(250)
     }
 
@@ -44,7 +60,14 @@ internal object IslandDiagnostics {
             queued.set(false)
             try {
                 val file = File("/data/user_de/0/com.android.systemui/cache/lyrafx-island-diagnostic.json")
+                val (events, dropped) = synchronized(history) { history.toList() to droppedEvents }
+                val timeline = JSONArray()
+                events.forEach { entry ->
+                    timeline.put(JSONObject().put("sequence", entry.sequence).put("elapsedMs", entry.elapsedMs)
+                        .put("event", entry.name).put("details", entry.details))
+                }
                 val data = JSONObject().put("pid", Process.myPid()).put("updatedAt", System.currentTimeMillis())
+                    .put("history", timeline).put("historyDropped", dropped)
                     .put("state", JSONObject(state.toMap()))
                     .put("counters", JSONObject(counters.mapValues { it.value.get() }))
                 val temporary = File(file.parentFile, file.name + ".tmp")

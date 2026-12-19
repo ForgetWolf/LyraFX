@@ -22,6 +22,7 @@ import android.os.Process
 import android.view.View
 import android.view.ViewTreeObserver
 import android.widget.FrameLayout
+import com.forgetwolf.lyrafx.visualizer.hook.SystemMediaSessions
 import com.forgetwolf.lyrafx.visualizer.hook.IslandDiagnostics
 import com.forgetwolf.lyrafx.visualizer.config.VisualizerConfig
 import com.forgetwolf.lyrafx.visualizer.hook.engine.BaseHook
@@ -48,6 +49,7 @@ internal object IslandVisualizer {
     private val spectrum = IslandSpectrumCache()
     private val latest = FloatArray(32)
     private var sessionId = 0L
+    private var lastDecision = ""
     private var activeUid = -1
     private var failedUid = -1
     private val pausedUids = mutableSetOf<Int>()
@@ -104,6 +106,7 @@ internal object IslandVisualizer {
                         if (!entry.playing || failedUid == entry.uid) return@intercept chain.proceed()
                         entry.requested = true
                         IslandDiagnostics.event("playbackRequest", "method=$name uid=${entry.uid}")
+                        IslandDiagnostics.trace("playbackRequest", "method=$name session=$sessionId ${describe(entry)}")
                         if (!configuration.islandEnabled) return@intercept chain.proceed()
                         show(entry) // Own the slot immediately; show static dots until the first PCM frame.
                         reconcile()
@@ -112,6 +115,7 @@ internal object IslandVisualizer {
                     "onHidden", "onDetach" -> before(method, name) { chain ->
                         val holder = chain.thisObject ?: return@before
                         entries[holder]?.let { entry ->
+                            IslandDiagnostics.trace("holderLifecycle", "method=$name before ${describe(entry)}")
                             entry.hostVisible = false
                             reconcile("hidden")
                         }
@@ -171,7 +175,7 @@ internal object IslandVisualizer {
         configuration = config
         IslandDiagnostics.event("islandConfig", "enabled=${config.islandEnabled}")
         if (changed) failedUid = -1
-        if (!config.islandEnabled) stopCapture("disabled", release = true)
+        if (!config.islandEnabled) stopCapture("disabled", release = true, origin = "setConfiguration")
         schedule()
     }
 
@@ -236,10 +240,12 @@ internal object IslandVisualizer {
             }
             IslandDiagnostics.event("bindingUid", uid.toString())
             entry.uid = uid
+            entry.sourcePackage = source
             entry.playing = pic == "musicWave"
+            IslandDiagnostics.trace("binding", "pic=$pic shownCallback=$shown requestBig=$bigRequest session=$sessionId ${describe(entry)} media=${SystemMediaSessions.diagnosticPlaybackStates()}")
             if (entry.playing) pausedUids.remove(uid) else pausedUids.add(uid)
             if (!entry.playing) {
-                if (activeUid == uid) stopCapture("pause")
+                if (activeUid == uid) stopCapture("pause", origin = "bind.musicPause")
                 entry.requested = false
                 entry.wave.clear()
                 entry.wave.visibility = View.GONE
@@ -298,6 +304,7 @@ internal object IslandVisualizer {
                 } else {
                     if (awaitingFirstFrame) {
                         awaitingFirstFrame = false
+                        IslandDiagnostics.trace("firstSpectrum", "session=$sessionId uid=$activeUid delayMs=${SystemClock.uptimeMillis() - captureStartedAt}")
                         IslandDiagnostics.event("firstSpectrumDelayMs", "session=$sessionId uid=$activeUid delay=${SystemClock.uptimeMillis() - captureStartedAt}")
                     }
                     spectrum.update(activeUid, sessionId, values, count)
@@ -306,13 +313,14 @@ internal object IslandVisualizer {
             }
         }, { available ->
             IslandDiagnostics.event("captureReady", "session=$sessionId available=$available uid=$activeUid")
+            IslandDiagnostics.trace("captureReady", "session=$sessionId uid=$activeUid available=$available")
             ready = available
             if (available) reconcile("ready")
-            else { failedUid = activeUid; stopCapture("captureFailed", release = true) }
+            else { failedUid = activeUid; stopCapture("captureFailed", release = true, origin = "capture.onReady") }
         }).also { it.setBarCount(32) }
         app.registerReceiver(object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
-                if (intent.action == Intent.ACTION_SCREEN_OFF) stopCapture("screenOff")
+                if (intent.action == Intent.ACTION_SCREEN_OFF) stopCapture("screenOff", origin = "screenReceiver")
                 schedule()
             }
         }, IntentFilter().apply { addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_USER_PRESENT) }, Context.RECEIVER_NOT_EXPORTED)
@@ -344,18 +352,23 @@ internal object IslandVisualizer {
     private fun reconcile(reason: String = "visibilityChanged") {
         main.removeCallbacks(tick)
         IslandDiagnostics.event("entryCount", entries.size.toString())
-        if (context == null) { stopCapture("notInitialized"); return }
+        if (context == null) { stopCapture("notInitialized", origin = "reconcile:$reason"); return }
         val visible = entries.values.filter { eligible(it) }
+        val decision = "uid=$activeUid visible=${visible.map { System.identityHashCode(it) }.sorted()} entries=${entries.values.map { describe(it) }.sorted()}"
+        if (lastDecision != decision) {
+            lastDecision = decision
+            IslandDiagnostics.trace("visibilityDecision", "session=$sessionId reason=$reason $decision")
+        }
         IslandDiagnostics.event("subscribers", "session=$sessionId uid=$activeUid visible=${visible.size} ids=${visible.joinToString { System.identityHashCode(it).toString() }} reason=$reason")
         val nextUid = visible.firstOrNull { it.uid == activeUid }?.uid ?: visible.firstOrNull()?.uid
         if (nextUid == null) {
-            stopCapture(reason)
+            stopCapture(reason, origin = "reconcile:$reason")
             failedUid = -1
             return
         }
         val reusing = activeUid == nextUid
         if (!reusing) {
-            stopCapture("uidChanged")
+            stopCapture("uidChanged", origin = "reconcile:$reason")
             if (failedUid == nextUid) return
             activeUid = nextUid
             sessionId++
@@ -363,12 +376,14 @@ internal object IslandVisualizer {
             ready = false
             captureStartedAt = SystemClock.uptimeMillis()
             awaitingFirstFrame = true
+            IslandDiagnostics.trace("captureStart", "session=$sessionId uid=$nextUid reason=$reason views=${visible.map { System.identityHashCode(it) }}")
             IslandDiagnostics.event("captureRequest", "session=$sessionId uid=$nextUid reason=$reason")
             capture?.start(nextUid)
         }
         visible.filter { it.uid == activeUid }.forEach { entry ->
             if (entry.subscriptionSession != sessionId) {
                 entry.subscriptionSession = sessionId
+                IslandDiagnostics.trace("subscriberJoined", "session=$sessionId reused=$reusing ${describe(entry)}")
                 IslandDiagnostics.event("subscriber:${System.identityHashCode(entry)}", "session=$sessionId uid=$activeUid reused=$reusing")
             }
             deliverLatest(entry)
@@ -407,10 +422,11 @@ internal object IslandVisualizer {
         entry.wave.visibility = View.VISIBLE
     }
 
-    private fun stopCapture(reason: String, release: Boolean = false) {
+    private fun stopCapture(reason: String, release: Boolean = false, origin: String) {
         ready = false
         awaitingFirstFrame = false
         if (activeUid >= 10000) {
+            IslandDiagnostics.trace("captureStop", "session=$sessionId uid=$activeUid reason=$reason origin=$origin release=$release entries=${entries.values.map { describe(it) }.sorted()} media=${SystemMediaSessions.diagnosticPlaybackStates()}")
             IslandDiagnostics.event("captureStopped", "session=$sessionId uid=$activeUid reason=$reason")
             capture?.stop()
         }
@@ -448,16 +464,23 @@ internal object IslandVisualizer {
 
     private fun remove(holder: Any) {
         val entry = entries[holder] ?: return
+        IslandDiagnostics.trace("subscriberRemoved", "session=$sessionId ${describe(entry)}")
         entry.hidden.forEach { (view, visibility) -> view.visibility = visibility }
         entries.remove(holder)
         entry.container.removeView(entry.wave)
         reconcile("detached")
     }
 
+    private fun describe(entry: Entry): String = runCatching {
+        val view = entry.container
+        "id=${System.identityHashCode(entry)} holder=${System.identityHashCode(entry.holder)} uid=${entry.uid} pkg=${entry.sourcePackage} playing=${entry.playing} requested=${entry.requested} host=${entry.hostVisible} attached=${view.isAttachedToWindow} shown=${view.isShown} window=${view.windowVisibility} rect=${actuallyVisible(entry)} size=${view.width}x${view.height} alpha=${view.alpha} pausedUid=${entry.uid in pausedUids}"
+    }.getOrElse { "id=${System.identityHashCode(entry)} snapshotError=${it.javaClass.simpleName}" }
+
     private class Entry(val holder: Any, val container: FrameLayout, val wave: IslandWaveView) {
         val visibleBounds = Rect()
         var lastReason = ""
         var uid = -1
+        var sourcePackage = ""
         var subscriptionSession = -1L
         var deliveredSession = -1L
         var deliveredFrame = -1L

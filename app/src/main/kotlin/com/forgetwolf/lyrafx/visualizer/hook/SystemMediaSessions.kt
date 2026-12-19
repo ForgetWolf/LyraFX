@@ -48,8 +48,14 @@ internal object SystemMediaSessions {
                 }
             }
         }
+        IslandDiagnostics.trace("mediaSessions", diagnosticPlaybackStates())
         emit { it.onSessionsChanged() }
     }
+
+    /** Cached framework playback state only; no titles, artwork, positions or audio. */
+    fun diagnosticPlaybackStates(): String = sessions.values.joinToString("; ") {
+        "pkg=${it.controller.packageName} state=${it.state?.state} updated=${it.state?.lastPositionUpdateTime}"
+    }.ifEmpty { "noSessions" }
 
     fun getPlayingController(): MediaController? = sessions.values
         .filter { it.state?.state == PlaybackState.STATE_PLAYING }
@@ -75,7 +81,11 @@ internal object SystemMediaSessions {
         private val callback = object : MediaController.Callback() {
             override fun onPlaybackStateChanged(value: PlaybackState?) {
                 if (!current()) return
+                val previous = state?.state
                 state = value
+                if (previous != value?.state) {
+                    IslandDiagnostics.trace("mediaPlayback", "pkg=${controller.packageName} previous=$previous state=${value?.state} updated=${value?.lastPositionUpdateTime}")
+                }
                 if (value != null) emit { it.onPlaybackStateChanged(controller, value) }
                 else emit { it.onSessionsChanged() }
             }
@@ -86,6 +96,7 @@ internal object SystemMediaSessions {
             }
             override fun onSessionDestroyed() {
                 if (!current()) return
+                IslandDiagnostics.trace("mediaDestroyed", "pkg=${controller.packageName} state=${state?.state}")
                 sessions.remove(token)
                 close()
                 emit { it.onSessionDestroyed(controller) }
