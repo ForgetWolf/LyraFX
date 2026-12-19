@@ -45,9 +45,12 @@ internal object IslandVisualizer {
     private var panelActive = false
     private var controlCenterVisible = false
     private var capture: AudioPolicyCapture? = null
-    private var active: Entry? = null
+    private val spectrum = IslandSpectrumCache()
+    private val latest = FloatArray(32)
+    private var sessionId = 0L
     private var activeUid = -1
     private var failedUid = -1
+    private val pausedUids = mutableSetOf<Int>()
     private var context: Context? = null
     private var captureStartedAt = 0L
     private var awaitingFirstFrame = false
@@ -110,7 +113,7 @@ internal object IslandVisualizer {
                         val holder = chain.thisObject ?: return@before
                         entries[holder]?.let { entry ->
                             entry.hostVisible = false
-                            if (active === entry) stopCapture()
+                            reconcile("hidden")
                         }
                         if (name == "onDetach") remove(holder)
                         schedule()
@@ -168,7 +171,7 @@ internal object IslandVisualizer {
         configuration = config
         IslandDiagnostics.event("islandConfig", "enabled=${config.islandEnabled}")
         if (changed) failedUid = -1
-        if (!config.islandEnabled) stopCapture(release = true)
+        if (!config.islandEnabled) stopCapture("disabled", release = true)
         schedule()
     }
 
@@ -227,14 +230,17 @@ internal object IslandVisualizer {
             }
             if (entry.uid != uid) {
                 entry.wave.clear()
-                if (active === entry) stopCapture()
+                entry.deliveredSession = -1L
+                entry.deliveredFrame = -1L
+                entry.subscriptionSession = -1L
             }
             IslandDiagnostics.event("bindingUid", uid.toString())
             entry.uid = uid
             entry.playing = pic == "musicWave"
+            if (entry.playing) pausedUids.remove(uid) else pausedUids.add(uid)
             if (!entry.playing) {
+                if (activeUid == uid) stopCapture("pause")
                 entry.requested = false
-                if (active === entry) stopCapture()
                 entry.wave.clear()
                 entry.wave.visibility = View.GONE
                 entry.hidden.forEach { (view, visibility) -> view.visibility = visibility }
@@ -242,7 +248,7 @@ internal object IslandVisualizer {
                 entry.nativeStopped = false
             }
             if (shown) entry.hostVisible = true
-            schedule()
+            reconcile(if (entry.playing) "bindingChanged" else "pause")
         } catch (error: Exception) {
             IslandDiagnostics.error("islandBindError", error)
             remove(holder)
@@ -285,25 +291,28 @@ internal object IslandVisualizer {
         capture = AudioPolicyCapture(app, { values, count ->
             IslandDiagnostics.count("spectrumFrames")
             if ((0 until count).any { values[it] > 0f }) IslandDiagnostics.count("nonzeroFrames")
-            active?.takeIf { ready && eligible(it) }?.let {
-                if (awaitingFirstFrame) {
-                    awaitingFirstFrame = false
-                    IslandDiagnostics.event("firstSpectrumDelayMs", (SystemClock.uptimeMillis() - captureStartedAt).toString())
-                }
-                entries.values.filter { entry -> entry.uid == activeUid && eligible(entry) }.forEach { entry ->
-                    show(entry)
-                    entry.wave.levels(values, count)
+            if (ready && activeUid >= 10000) {
+                val subscribers = entries.values.filter { it.uid == activeUid && eligible(it) }
+                if (subscribers.isEmpty()) {
+                    reconcile("notVisible")
+                } else {
+                    if (awaitingFirstFrame) {
+                        awaitingFirstFrame = false
+                        IslandDiagnostics.event("firstSpectrumDelayMs", "session=$sessionId uid=$activeUid delay=${SystemClock.uptimeMillis() - captureStartedAt}")
+                    }
+                    spectrum.update(activeUid, sessionId, values, count)
+                    subscribers.forEach { deliverLatest(it) }
                 }
             }
         }, { available ->
-            IslandDiagnostics.event("captureReady", "available=$available uid=$activeUid")
+            IslandDiagnostics.event("captureReady", "session=$sessionId available=$available uid=$activeUid")
             ready = available
-            if (available) active?.let { if (eligible(it)) show(it) else stopCapture() }
-            else { failedUid = activeUid; stopCapture(release = true) }
+            if (available) reconcile("ready")
+            else { failedUid = activeUid; stopCapture("captureFailed", release = true) }
         }).also { it.setBarCount(32) }
         app.registerReceiver(object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
-                if (intent.action == Intent.ACTION_SCREEN_OFF) stopCapture()
+                if (intent.action == Intent.ACTION_SCREEN_OFF) stopCapture("screenOff")
                 schedule()
             }
         }, IntentFilter().apply { addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_USER_PRESENT) }, Context.RECEIVER_NOT_EXPORTED)
@@ -318,7 +327,7 @@ internal object IslandVisualizer {
         }
         report("enabled=${configuration.islandEnabled} requested=${entry.requested} hostVisible=${entry.hostVisible} playing=${entry.playing} attached=${entry.container.isAttachedToWindow} shown=${entry.container.isShown} size=${entry.container.width}x${entry.container.height} wave=${entry.wave.visibility}")
         val app = context
-        app != null && configuration.islandEnabled && entry.requested && entry.hostVisible && entry.playing &&
+        app != null && configuration.islandEnabled && entry.requested && entry.hostVisible && entry.playing && entry.uid !in pausedUids &&
             entry.container.isAttachedToWindow && entry.container.isShown && entry.container.windowVisibility == View.VISIBLE &&
             app.getSystemService(PowerManager::class.java)?.isInteractive == true && actuallyVisible(entry)
     } catch (_: Exception) { false }
@@ -332,23 +341,48 @@ internal object IslandVisualizer {
         return entry.container.getGlobalVisibleRect(entry.visibleBounds) && !entry.visibleBounds.isEmpty
     }
 
-    private fun reconcile() {
+    private fun reconcile(reason: String = "visibilityChanged") {
         main.removeCallbacks(tick)
         IslandDiagnostics.event("entryCount", entries.size.toString())
-        if (context == null) { stopCapture(); return }
-        val next = active?.takeIf { eligible(it) } ?: entries.values.firstOrNull { eligible(it) }
-        if (next == null) { stopCapture(); failedUid = -1 }
-        else if (active !== next || activeUid != next.uid) {
-            stopCapture()
-            if (failedUid != next.uid) {
-                active = next; activeUid = next.uid; ready = false
-                captureStartedAt = SystemClock.uptimeMillis()
-                awaitingFirstFrame = true
-                IslandDiagnostics.event("captureRequest", next.uid.toString())
-                show(next)
-                capture?.start(next.uid)
-            }
+        if (context == null) { stopCapture("notInitialized"); return }
+        val visible = entries.values.filter { eligible(it) }
+        IslandDiagnostics.event("subscribers", "session=$sessionId uid=$activeUid visible=${visible.size} ids=${visible.joinToString { System.identityHashCode(it).toString() }} reason=$reason")
+        val nextUid = visible.firstOrNull { it.uid == activeUid }?.uid ?: visible.firstOrNull()?.uid
+        if (nextUid == null) {
+            stopCapture(reason)
+            failedUid = -1
+            return
         }
+        val reusing = activeUid == nextUid
+        if (!reusing) {
+            stopCapture("uidChanged")
+            if (failedUid == nextUid) return
+            activeUid = nextUid
+            sessionId++
+            spectrum.begin(nextUid, sessionId)
+            ready = false
+            captureStartedAt = SystemClock.uptimeMillis()
+            awaitingFirstFrame = true
+            IslandDiagnostics.event("captureRequest", "session=$sessionId uid=$nextUid reason=$reason")
+            capture?.start(nextUid)
+        }
+        visible.filter { it.uid == activeUid }.forEach { entry ->
+            if (entry.subscriptionSession != sessionId) {
+                entry.subscriptionSession = sessionId
+                IslandDiagnostics.event("subscriber:${System.identityHashCode(entry)}", "session=$sessionId uid=$activeUid reused=$reusing")
+            }
+            deliverLatest(entry)
+        }
+    }
+
+    private fun deliverLatest(entry: Entry) {
+        show(entry)
+        if (entry.wave.hasSamples && entry.deliveredSession == sessionId && entry.deliveredFrame == spectrum.sequence) return
+        val count = spectrum.copyLatest(activeUid, sessionId, latest)
+        if (count == 0) return
+        entry.wave.levels(latest, count)
+        entry.deliveredSession = sessionId
+        entry.deliveredFrame = spectrum.sequence
     }
 
     private fun schedule() { main.removeCallbacks(tick); main.post(tick) }
@@ -373,11 +407,15 @@ internal object IslandVisualizer {
         entry.wave.visibility = View.VISIBLE
     }
 
-    private fun stopCapture(release: Boolean = false) {
+    private fun stopCapture(reason: String, release: Boolean = false) {
         ready = false
         awaitingFirstFrame = false
-        if (active != null) capture?.stop()
-        active = null; activeUid = -1
+        if (activeUid >= 10000) {
+            IslandDiagnostics.event("captureStopped", "session=$sessionId uid=$activeUid reason=$reason")
+            capture?.stop()
+        }
+        activeUid = -1
+        spectrum.clear()
         entries.values.forEach { entry ->
             val wasVisible = entry.wave.visibility == View.VISIBLE
             // Keep the owned slot measurable before its first layout. Hiding both the native
@@ -387,6 +425,9 @@ internal object IslandVisualizer {
                 entry.playing && failedUid != entry.uid
             entry.wave.visibility = if (keepSlot) View.VISIBLE else View.GONE
             entry.wave.clear()
+            entry.deliveredSession = -1L
+            entry.deliveredFrame = -1L
+            entry.subscriptionSession = -1L
             if (release) {
                 entry.hidden.forEach { (view, visibility) -> view.visibility = visibility }
                 entry.hidden.clear()
@@ -407,16 +448,19 @@ internal object IslandVisualizer {
 
     private fun remove(holder: Any) {
         val entry = entries[holder] ?: return
-        if (active === entry) stopCapture()
         entry.hidden.forEach { (view, visibility) -> view.visibility = visibility }
         entries.remove(holder)
         entry.container.removeView(entry.wave)
+        reconcile("detached")
     }
 
     private class Entry(val holder: Any, val container: FrameLayout, val wave: IslandWaveView) {
         val visibleBounds = Rect()
         var lastReason = ""
         var uid = -1
+        var subscriptionSession = -1L
+        var deliveredSession = -1L
+        var deliveredFrame = -1L
         var nativePlayback = "playAnimation"
         var nativeStopped = false
         var requested = false
@@ -451,6 +495,7 @@ internal class IslandWaveView(context: Context) : View(context) {
     private var top = Color.WHITE
     private var bottom = Color.WHITE
     private var hasData = false
+    val hasSamples: Boolean get() = hasData
     private var statsStart = 0L
     private var statsFrames = 0
     private val minima = FloatArray(5) { 1f }
