@@ -61,7 +61,7 @@ internal object IslandVisualizer {
     private var ready = false
     private var topColor = Color.WHITE
     private var bottomColor = Color.WHITE
-    private val tick = Runnable { reconcile() }
+    private val tick = Runnable { reconcile(preserveExitFrame = true) }
 
     fun install(module: XposedModule, host: ClassLoader) {
         IslandDiagnostics.event("islandInstall", "entered")
@@ -109,8 +109,10 @@ internal object IslandVisualizer {
                         IslandDiagnostics.event("playbackRequest", "method=$name uid=${entry.uid}")
                         IslandDiagnostics.trace("playbackRequest", "method=$name session=$sessionId ${describe(entry)}")
                         if (!configuration.islandEnabled) return@intercept chain.proceed()
+                        prepareEntry(entry, "playback:$name")
                         show(entry) // Own the slot immediately; show static dots until the first PCM frame.
-                        reconcile()
+                        syncCachedFrame(entry, requestDraw = true, origin = "playback:$name")
+                        reconcile(preserveExitFrame = true)
                         null
                     }
                     "onHidden", "onDetach" -> {
@@ -119,7 +121,7 @@ internal object IslandVisualizer {
                             entries[holder]?.let { entry ->
                                 IslandDiagnostics.trace("holderLifecycle", "method=$name before ${describe(entry)}")
                                 entry.hostVisible = false
-                                reconcile("hidden")
+                                reconcile("hidden", preserveExitFrame = true)
                             }
                             if (name == "onDetach") remove(holder, "holder.onDetach")
                             schedule()
@@ -183,7 +185,7 @@ internal object IslandVisualizer {
         configuration = config
         IslandDiagnostics.event("islandConfig", "enabled=${config.islandEnabled}")
         if (changed) failedUid = -1
-        if (!config.islandEnabled) stopCapture("disabled", release = true, origin = "setConfiguration")
+        if (!config.islandEnabled) stopCapture("disabled", preserveExitFrame = false, release = true, origin = "setConfiguration")
         schedule()
     }
 
@@ -236,6 +238,12 @@ internal object IslandVisualizer {
                 container.addView(wave, params)
                 Entry(holder, container, wave).also { entry ->
                     entries[holder] = entry
+                    wave.prepareFrame = { syncCachedFrame(entry, requestDraw = false, origin = "preDraw") }
+                    wave.frameCleared = {
+                        entry.deliveredSession = -1L
+                        entry.deliveredFrame = -1L
+                        entry.waitingForCache = false
+                    }
                     wave.diagnosticContext = { "session=$sessionId activeUid=$activeUid entry=${System.identityHashCode(entry)} holder=${System.identityHashCode(holder)} uid=${entry.uid} delivered=${entry.deliveredSession}/${entry.deliveredFrame}" }
                     IslandDiagnostics.trace("viewCreated", describe(entry))
                 }
@@ -258,7 +266,7 @@ internal object IslandVisualizer {
             IslandDiagnostics.trace("binding", "pic=$pic shownCallback=$shown requestBig=$bigRequest session=$sessionId ${describe(entry)} media=${SystemMediaSessions.diagnosticPlaybackStates()}")
             if (entry.playing) pausedUids.remove(uid) else pausedUids.add(uid)
             if (!entry.playing) {
-                if (activeUid == uid) stopCapture("pause", origin = "bind.musicPause")
+                if (activeUid == uid) stopCapture("pause", preserveExitFrame = false, origin = "bind.musicPause")
                 entry.requested = false
                 entry.wave.clear("binding.musicPause")
                 entry.wave.visibility = View.GONE
@@ -268,9 +276,11 @@ internal object IslandVisualizer {
             }
             if (shown) {
                 entry.hostVisible = true
+                prepareEntry(entry, "onShow")
                 IslandDiagnostics.trace("holderShown", "session=$sessionId ${describe(entry)}")
             }
-            reconcile(if (entry.playing) "bindingChanged" else "pause")
+            if (entry.playing) syncCachedFrame(entry, requestDraw = true, origin = "binding")
+            reconcile(if (entry.playing) "bindingChanged" else "pause", preserveExitFrame = entry.playing)
         } catch (error: Exception) {
             IslandDiagnostics.error("islandBindError", error)
             IslandDiagnostics.trace("bindingFailure", "holder=${System.identityHashCode(holder)} cause=${error.javaClass.name}:${error.message}")
@@ -311,13 +321,14 @@ internal object IslandVisualizer {
     private fun initialize(app: Context) {
         if (context != null) return
         context = app
+        IslandDiagnostics.event("islandRenderFix", "preDraw-cache-exit-freeze-v1")
         capture = AudioPolicyCapture(app, { values, count ->
             IslandDiagnostics.count("spectrumFrames")
             if ((0 until count).any { values[it] > 0f }) IslandDiagnostics.count("nonzeroFrames")
             if (ready && activeUid >= 10000) {
                 val subscribers = entries.values.filter { it.uid == activeUid && eligible(it) }
                 if (subscribers.isEmpty()) {
-                    reconcile("notVisible")
+                    reconcile("notVisible", preserveExitFrame = true)
                 } else {
                     if (awaitingFirstFrame) {
                         awaitingFirstFrame = false
@@ -336,13 +347,13 @@ internal object IslandVisualizer {
             IslandDiagnostics.event("captureReady", "session=$sessionId available=$available uid=$activeUid")
             IslandDiagnostics.trace("captureReady", "session=$sessionId uid=$activeUid available=$available")
             ready = available
-            if (available) reconcile("ready")
-            else { failedUid = activeUid; stopCapture("captureFailed", release = true, origin = "capture.onReady") }
+            if (available) reconcile("ready", preserveExitFrame = true)
+            else { failedUid = activeUid; stopCapture("captureFailed", preserveExitFrame = false, release = true, origin = "capture.onReady") }
         }, diagnosticTag = "island").also { it.setBarCount(32) }
         app.registerReceiver(object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
                 IslandDiagnostics.trace("screenBroadcast", "action=${intent.action} interactive=${context.getSystemService(PowerManager::class.java)?.isInteractive}")
-                if (intent.action == Intent.ACTION_SCREEN_OFF) stopCapture("screenOff", origin = "screenReceiver")
+                if (intent.action == Intent.ACTION_SCREEN_OFF) stopCapture("screenOff", preserveExitFrame = false, origin = "screenReceiver")
                 schedule()
             }
         }, IntentFilter().apply { addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_USER_PRESENT) }, Context.RECEIVER_NOT_EXPORTED)
@@ -371,10 +382,10 @@ internal object IslandVisualizer {
         return entry.container.getGlobalVisibleRect(entry.visibleBounds) && !entry.visibleBounds.isEmpty
     }
 
-    private fun reconcile(reason: String = "visibilityChanged") {
+    private fun reconcile(reason: String = "visibilityChanged", preserveExitFrame: Boolean) {
         main.removeCallbacks(tick)
         IslandDiagnostics.event("entryCount", entries.size.toString())
-        if (context == null) { stopCapture("notInitialized", origin = "reconcile:$reason"); return }
+        if (context == null) { stopCapture("notInitialized", preserveExitFrame = false, origin = "reconcile:$reason"); return }
         val visible = entries.values.filter { eligible(it) }
         val decision = "interactive=${context?.getSystemService(PowerManager::class.java)?.isInteractive} uid=$activeUid visible=${visible.map { System.identityHashCode(it) }.sorted()} entries=${entries.values.map { describe(it) }.sorted()}"
         if (lastDecision != decision) {
@@ -384,14 +395,19 @@ internal object IslandVisualizer {
         IslandDiagnostics.event("subscribers", "session=$sessionId uid=$activeUid visible=${visible.size} ids=${visible.joinToString { System.identityHashCode(it).toString() }} reason=$reason")
         val nextUid = visible.firstOrNull { it.uid == activeUid }?.uid ?: visible.firstOrNull()?.uid
         if (nextUid == null) {
-            stopCapture(reason, origin = "reconcile:$reason")
+            stopCapture(reason, preserveExitFrame = preserveExitFrame, origin = "reconcile:$reason")
             failedUid = -1
             return
         }
         val reusing = activeUid == nextUid
         if (!reusing) {
-            stopCapture("uidChanged", origin = "reconcile:$reason")
+            // A stopped session is already invalid. Do not clear unrelated exit views
+            // just because a different visible view is starting a replacement session.
+            if (activeUid >= 10000) stopCapture("uidChanged", preserveExitFrame = false, origin = "reconcile:$reason")
             if (failedUid == nextUid) return
+            visible.filter { it.uid == nextUid }.forEach { entry ->
+                entry.wave.clear("newSession", requestDraw = true)
+            }
             activeUid = nextUid
             sessionId++
             spectrum.begin(nextUid, sessionId)
@@ -408,12 +424,30 @@ internal object IslandVisualizer {
                 IslandDiagnostics.trace("subscriberJoined", "session=$sessionId reused=$reusing ${describe(entry)}")
                 IslandDiagnostics.event("subscriber:${System.identityHashCode(entry)}", "session=$sessionId uid=$activeUid reused=$reusing")
             }
+            // Only eligible participants may leave the frozen state. Hidden exit views
+            // must not resume merely because another view has started the same UID.
+            prepareEntry(entry, "activeSubscriber")
             deliverLatest(entry)
+        }
+    }
+
+    private fun prepareEntry(entry: Entry, origin: String) {
+        if (entry.wave.frozenForExit) {
+            IslandDiagnostics.trace("exitFrameInvalidated", "origin=$origin session=$sessionId ${describe(entry)}")
+            entry.wave.clear("reentry:$origin")
         }
     }
 
     private fun deliverLatest(entry: Entry) {
         show(entry)
+        syncCachedFrame(entry, requestDraw = true, origin = "delivery")
+    }
+
+    /** Data-only handoff: safe during pre-draw; never starts capture or changes layout. */
+    private fun syncCachedFrame(entry: Entry, requestDraw: Boolean, origin: String) {
+        if (!configuration.islandEnabled || !ready || activeUid < 10000 || entry.uid != activeUid ||
+            !entry.requested || !entry.playing || !entry.hostVisible || entry.uid in pausedUids ||
+            failedUid == entry.uid || entry.wave.frozenForExit) return
         if (entry.wave.hasSamples && entry.deliveredSession == sessionId && entry.deliveredFrame == spectrum.sequence) return
         val count = spectrum.copyLatest(activeUid, sessionId, latest)
         if (count == 0) {
@@ -422,10 +456,10 @@ internal object IslandVisualizer {
             return
         }
         if (entry.waitingForCache || !entry.wave.hasSamples || entry.deliveredSession != sessionId) {
-            IslandDiagnostics.trace("cacheDelivered", "session=$sessionId frame=${spectrum.sequence} count=$count ${describe(entry)}")
+            IslandDiagnostics.trace("cacheDelivered", "origin=$origin requestDraw=$requestDraw session=$sessionId frame=${spectrum.sequence} count=$count ${describe(entry)}")
         }
         entry.waitingForCache = false
-        entry.wave.levels(latest, count)
+        entry.wave.applyLevels(latest, count, requestDraw)
         entry.deliveredSession = sessionId
         entry.deliveredFrame = spectrum.sequence
     }
@@ -453,11 +487,11 @@ internal object IslandVisualizer {
         entry.wave.visibility = View.VISIBLE
     }
 
-    private fun stopCapture(reason: String, release: Boolean = false, origin: String) {
+    private fun stopCapture(reason: String, preserveExitFrame: Boolean, release: Boolean = false, origin: String) {
         ready = false
         awaitingFirstFrame = false
         if (activeUid >= 10000) {
-            IslandDiagnostics.trace("captureStop", "session=$sessionId uid=$activeUid reason=$reason origin=$origin release=$release entries=${entries.values.map { describe(it) }.sorted()} media=${SystemMediaSessions.diagnosticPlaybackStates()}")
+            IslandDiagnostics.trace("captureStop", "session=$sessionId uid=$activeUid reason=$reason origin=$origin release=$release preserveExitFrame=$preserveExitFrame entries=${entries.values.map { describe(it) }.sorted()} media=${SystemMediaSessions.diagnosticPlaybackStates()}")
             IslandDiagnostics.event("captureStopped", "session=$sessionId uid=$activeUid reason=$reason")
             capture?.stop()
         }
@@ -471,7 +505,11 @@ internal object IslandVisualizer {
             val keepSlot = !release && configuration.islandEnabled && entry.requested &&
                 entry.playing && failedUid != entry.uid
             entry.wave.visibility = if (keepSlot) View.VISIBLE else View.GONE
-            entry.wave.clear("stop:$reason origin=$origin release=$release")
+            val preserve = preserveExitFrame && keepSlot && entry.wave.hasSamples &&
+                entry.container.isAttachedToWindow && entry.container.windowVisibility == View.VISIBLE &&
+                context?.getSystemService(PowerManager::class.java)?.isInteractive == true && actuallyVisible(entry)
+            if (preserve) entry.wave.freezeForExit("stop:$reason origin=$origin")
+            else entry.wave.clear("stop:$reason origin=$origin release=$release")
             entry.deliveredSession = -1L
             entry.deliveredFrame = -1L
             entry.subscriptionSession = -1L
@@ -499,8 +537,12 @@ internal object IslandVisualizer {
         IslandDiagnostics.trace("subscriberRemoved", "session=$sessionId reason=$reason ${describe(entry)}")
         entry.hidden.forEach { (view, visibility) -> view.visibility = visibility }
         entries.remove(holder)
+        entry.wave.prepareFrame = null
+        entry.wave.clear("removed:$reason")
+        entry.wave.frameCleared = null
+        entry.wave.diagnosticContext = null
         entry.container.removeView(entry.wave)
-        reconcile("detached")
+        reconcile("detached", preserveExitFrame = true)
     }
 
     private fun describe(entry: Entry): String = runCatching {
@@ -529,6 +571,11 @@ internal object IslandVisualizer {
 /** Static waiting dots, then five sampled rounded bars drawn on the next display frame. */
 internal class IslandWaveView(context: Context) : View(context) {
     var lifecycleChanged: (() -> Unit)? = null
+    // Invoked synchronously during pre-draw. The callback must only copy existing data.
+    var prepareFrame: (() -> Unit)? = null
+    var frameCleared: (() -> Unit)? = null
+    var frozenForExit = false
+        private set
     var diagnosticContext: (() -> String)? = null
     private var receivedFrames = 0L
     private var lastLevelAt = 0L
@@ -548,7 +595,7 @@ internal class IslandWaveView(context: Context) : View(context) {
     }
     fun diagnosticSnapshot(timing: Boolean = true): String {
         val clock = if (timing) " frames=$receivedFrames ageMs=${if (lastLevelAt == 0L) -1L else SystemClock.uptimeMillis() - lastLevelAt}" else ""
-        return "${System.identityHashCode(this)}(data=$hasData visibility=$visibility attached=$isAttachedToWindow size=${width}x$height$clock)"
+        return "${System.identityHashCode(this)}(data=$hasData frozen=$frozenForExit visibility=$visibility attached=$isAttachedToWindow size=${width}x$height$clock)"
     }
     private fun geometry(): String {
         val rect = Rect()
@@ -590,6 +637,10 @@ internal class IslandWaveView(context: Context) : View(context) {
                 diagnostic("waveSiblingState", "children=[$children]")
             }
         }
+        // Prepare for this traversal, not a Handler task after the first draw.
+        // This check is deliberately independent of the visibility transition.
+        if (visible && (!hasData || frozenForExit)) prepareFrame?.invoke()
+        if (!visible && frozenForExit) clear("exitFinished", requestDraw = false)
         if (lastVisible != visible) {
             if (visible) drawAfterVisibility = true
             lastVisible = visible
@@ -619,7 +670,7 @@ internal class IslandWaveView(context: Context) : View(context) {
         diagnostic("waveSize", "old=${oldw}x$oldh new=${w}x$h")
         lifecycleChanged?.invoke()
     }
-    fun levels(values: FloatArray, count: Int) {
+    fun applyLevels(values: FloatArray, count: Int, requestDraw: Boolean) {
         val now = SystemClock.uptimeMillis()
         if (lastLevelAt != 0L) maxLevelGap = maxOf(maxLevelGap, now - lastLevelAt)
         if (!hasData) diagnostic("waveFirstData", "count=$count gapMs=${if (lastLevelAt == 0L) -1L else now - lastLevelAt} ${geometry()}")
@@ -629,8 +680,9 @@ internal class IslandWaveView(context: Context) : View(context) {
         for (level in target) { minLevel = minOf(minLevel, level); maxLevel = maxOf(maxLevel, level) }
         target.copyInto(shown)
         hasData = true
+        frozenForExit = false
         recordRange()
-        if (visibility == VISIBLE) postInvalidateOnAnimation()
+        if (requestDraw && visibility == VISIBLE) postInvalidateOnAnimation()
     }
     private fun recordRange() {
         val now = SystemClock.uptimeMillis()
@@ -653,10 +705,19 @@ internal class IslandWaveView(context: Context) : View(context) {
         statsStart = 0L; statsFrames = 0
         minima.fill(1f); maxima.fill(0f); sums.fill(0.0); clipped.fill(0)
     }
-    fun clear(reason: String) {
+    fun freezeForExit(reason: String) {
+        if (!hasData || frozenForExit) return
+        frozenForExit = true
+        diagnostic("waveFreezeExit", "reason=$reason ${diagnosticSnapshot()}")
+    }
+    fun clear(reason: String, requestDraw: Boolean = true) {
         if (hasData || lastClearReason != reason) diagnostic("waveClear", "reason=$reason hadData=$hasData frames=$receivedFrames ${geometry()}")
         lastClearReason = reason
-        hasData = false; invalidate(); target.fill(0f); shown.fill(0f); resetRange()
+        hasData = false
+        frozenForExit = false
+        target.fill(0f); shown.fill(0f); resetRange()
+        frameCleared?.invoke()
+        if (requestDraw) invalidate()
     }
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
@@ -669,11 +730,13 @@ internal class IslandWaveView(context: Context) : View(context) {
     override fun onVisibilityChanged(changedView: View, visibility: Int) {
         super.onVisibilityChanged(changedView, visibility)
         diagnostic("waveVisibility", "changed=${System.identityHashCode(changedView)} value=$visibility")
+        if (frozenForExit && (visibility != VISIBLE || !isShown)) clear("exitFinished:visibility")
         lifecycleChanged?.invoke()
     }
     override fun onWindowVisibilityChanged(visibility: Int) {
         super.onWindowVisibilityChanged(visibility)
         diagnostic("waveWindowVisibility", "value=$visibility")
+        if (frozenForExit && visibility != VISIBLE) clear("exitFinished:window")
         lifecycleChanged?.invoke()
     }
     override fun onDetachedFromWindow() {
