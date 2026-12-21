@@ -1,0 +1,17 @@
+[versions]
+agp = "9.5.1"
+kotlin = "2.4.10"
+compose = "2025.04.01"
+[libraries]
+compose-bom = { module = "androidx.compose:compose-bom", version.ref = "compose" }
+compose-material3 = { module = "androidx.compose.material3:material3" }
+compose-ui = { module = "androidx.compose.ui:ui" }
+activity-compose = { module = "androidx.activity:activity-compose", version = "1.10.1" }
+lifecycle-compose = { module = "androidx.lifecycle:lifecycle-runtime-compose", version = "2.9.0" }
+coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version = "1.10.2" }
+libxposed-api = { module = "io.github.libxposed:api", version = "102.0.0" }
+libxposed-service = { module = "io.github.libxposed:service", version = "102.0.0" }
+junit = { module = "junit:junit", version = "4.13.2" }
+[plugins]
+android-application = { id = "com.android.application", version.ref = "agp" }
+kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
