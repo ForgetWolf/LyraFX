@@ -6,6 +6,8 @@ local.properties
 *.jks
 *.keystore
 *.md
+!/README.md
 LICENSE*
+!/LICENSE
 NOTICE*
 .DS_Store
