@@ -59,7 +59,7 @@ jobs:
           done
       - uses: actions/upload-artifact@v4
         with:
-          name: LyraFX-0.1.Beta-signed-release
+          name: LyraFX-0.1-signed-release
           path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
@@ -89,7 +89,7 @@ jobs:
           ./gradlew :app:testDebugUnitTest :app:assembleDebug --stacktrace
       - uses: actions/upload-artifact@v4
         with:
-          name: LyraFX-0.1.Beta
+          name: LyraFX-0.1
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
       - name: Assemble optimized comparison package
@@ -98,7 +98,7 @@ jobs:
         run: python .github/scripts/apk-size.py
       - uses: actions/upload-artifact@v4
         with:
-          name: LyraFX-0.1.Beta-compact
+          name: LyraFX-0.1-compact
           path: app/build/outputs/apk/compact/*.apk
           if-no-files-found: error
       - uses: actions/upload-artifact@v4

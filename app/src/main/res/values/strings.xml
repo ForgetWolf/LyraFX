@@ -1,1 +1,4 @@
-<resources><string name="app_name">LyraFX</string></resources>
+<resources>
+    <string name="app_name">LyraFX</string>
+    <string name="module_description">HyperOS 音频可视化</string>
+</resources>

@@ -163,7 +163,7 @@ private fun SettingsPage(state: PrefsState, update: ((VisualizerConfig) -> Visua
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(if (state.frameworkReady) "已启用" else "未启用", style = MaterialTheme.typography.titleLarge.let { it.copy(fontSize = it.fontSize * 0.8f, lineHeight = it.lineHeight * 0.8f) })
-                Text("0.1.Beta", style = MaterialTheme.typography.bodyMedium.let { it.copy(fontSize = it.fontSize * 0.8f, lineHeight = it.lineHeight * 0.8f) })
+                Text("0.1", style = MaterialTheme.typography.bodyMedium.let { it.copy(fontSize = it.fontSize * 0.8f, lineHeight = it.lineHeight * 0.8f) })
             }
             val framework = state.frameworkName?.let { name -> "$name · API ${state.frameworkApi}" } ?: "框架未连接"
             Text(framework, style = MaterialTheme.typography.bodyMedium.let { it.copy(fontSize = it.fontSize * 0.8f, lineHeight = it.lineHeight * 0.8f) })

@@ -10,7 +10,7 @@ android {
         minSdk = 34
         targetSdk = 37
         versionCode = 1
-        versionName = "0.1.Beta"
+        versionName = "0.1"
     }
     buildFeatures { compose = true }
     compileOptions {
