@@ -26,7 +26,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 
-/** H3/H4 adapters use verified private contracts. A missing contract disables this feature only. */
+/** Separate HyperOS and Lineage legacy bindings share rendering/capture; missing contracts fail closed. */
 object PanelVisualizer {
     private const val TAG = "AudioVisualizer"
     private val main = Handler(Looper.getMainLooper())
@@ -82,6 +82,36 @@ object PanelVisualizer {
         }
     }
 
+    /** Android 15 / Lineage 22.2 legacy shade only; all fields are validated on attachment. */
+    fun installLineage(module: XposedModule, loader: ClassLoader) {
+        if (installed) return
+        installed = true
+        val hook = BaseHook(module, TAG)
+        installedHandle = hook.transaction("panel-lineage22-legacy") {
+            val controller = loader.loadClass("com.android.systemui.shade.NotificationPanelViewController")
+            val constructors = controller.declaredConstructors
+            require(constructors.size == 1) { "Unexpected Lineage panel constructor contract" }
+            after(constructors.single(), "panel-ctor") { chain, _ ->
+                val owner = chain.thisObject ?: return@after
+                main.post {
+                    if (!ready) return@post
+                    val bind: () -> Unit = {
+                        runCatching {
+                            val panel = read(owner, "mView") as FrameLayout
+                            if (binding?.owner !== owner) {
+                                binding?.dispose()
+                                binding = Binding(owner, panel, loader, lineage = true).also { it.attach() }
+                            }
+                        }.onFailure { HookLog.error(TAG, "Lineage panel binding unavailable", it) }
+                        Unit
+                    }
+                    if (active) bind() else pendingBinding = bind
+                }
+            }
+        }
+        ready = installedHandle != null
+    }
+
     /** Activate after host application context, configuration and media setup are ready. */
     fun activate() {
         active = true
@@ -89,7 +119,7 @@ object PanelVisualizer {
         pendingBinding = null
     }
 
-    private class Binding(val owner: Any, val panel: FrameLayout, val loader: ClassLoader) :
+    private class Binding(val owner: Any, val panel: FrameLayout, val loader: ClassLoader, val lineage: Boolean = false) :
         View.OnAttachStateChangeListener {
         private var session: Session? = null
         fun attach() {
@@ -98,7 +128,7 @@ object PanelVisualizer {
         }
         override fun onViewAttachedToWindow(view: View) {
             if (session != null) return
-            val candidate = runCatching { Session(owner, panel, loader) }.getOrElse {
+            val candidate = runCatching { Session(owner, panel, loader, lineage) }.getOrElse {
                 HookLog.error(TAG, "HyperOS visualizer session unavailable", it)
                 return
             }
@@ -125,6 +155,7 @@ object PanelVisualizer {
         private val owner: Any,
         private val panel: FrameLayout,
         private val loader: ClassLoader,
+        private val lineage: Boolean,
     ) {
         private val context = panel.context
         private val spectrum = LineSpectrumView(context)
@@ -152,6 +183,7 @@ object PanelVisualizer {
         private var coverColor: Int? = null
         private var receiverRegistered = false
         private var aodTransition = false
+        private var lineageHost: LineagePanelHost? = null
         private lateinit var expand: Any
         private lateinit var status: Any
         private lateinit var keyguard: Any
@@ -188,18 +220,30 @@ object PanelVisualizer {
         }
 
         fun attach() {
-            window = read(owner, "mNotificationShadeWindowView") as FrameLayout
-            expand = read(owner, "expandHelper")
-            status = read(owner, "statusBarStateController")
-            keyguard = read(owner, "keyguardStateController")
-            wakefulness = read(owner, "wakefulnessLifecycle")
-            shade = read(owner, "shadeSwitchController")
-            controlCenter = read(read(owner, "controlCenterController"), "controlCenter")
-            subscribe(expand, "com.android.systemui.plugins.miui.shade.PanelExpandController\$Callback", "addCallback", "removeCallback")
-            subscribe(status, "com.android.systemui.plugins.statusbar.StatusBarStateController\$StateListener", "addCallback", "removeCallback")
-            subscribe(keyguard, "com.android.systemui.statusbar.policy.KeyguardStateController\$Callback", "addCallback", "removeCallback")
-            subscribe(wakefulness, "com.android.systemui.keyguard.WakefulnessLifecycle\$Observer", "addObserver", "removeObserver")
-            subscribe(shade, "com.android.systemui.plugins.miui.shade.ShadeSwitchController\$OnShadeSwitchChangedListener", "addOnShadeSwitchChangedListener", "removeOnShadeSwitchChangedListener")
+            if (lineage) {
+                val host = LineagePanelHost(owner, panel)
+                lineageHost = host
+                window = host.window
+                host.observe { gate ->
+                    if (!gate.capture) stop()
+                    schedule()
+                }
+                removals += { host.close() }
+            } else {
+                window = read(owner, "mNotificationShadeWindowView") as FrameLayout
+                expand = read(owner, "expandHelper")
+                status = read(owner, "statusBarStateController")
+                keyguard = read(owner, "keyguardStateController")
+                wakefulness = read(owner, "wakefulnessLifecycle")
+                shade = read(owner, "shadeSwitchController")
+                controlCenter = read(read(owner, "controlCenterController"), "controlCenter")
+                subscribe(expand, "com.android.systemui.plugins.miui.shade.PanelExpandController\$Callback", "addCallback", "removeCallback")
+                subscribe(status, "com.android.systemui.plugins.statusbar.StatusBarStateController\$StateListener", "addCallback", "removeCallback")
+                subscribe(keyguard, "com.android.systemui.statusbar.policy.KeyguardStateController\$Callback", "addCallback", "removeCallback")
+                subscribe(wakefulness, "com.android.systemui.keyguard.WakefulnessLifecycle\$Observer", "addObserver", "removeObserver")
+                subscribe(shade, "com.android.systemui.plugins.miui.shade.ShadeSwitchController\$OnShadeSwitchChangedListener", "addOnShadeSwitchChangedListener", "removeOnShadeSwitchChangedListener")
+
+            }
 
             // Use the outer shade window so ordering includes clock, notifications and bouncer.
             // Reorder only our own child; host touch handlers remain in control.
@@ -261,28 +305,33 @@ object PanelVisualizer {
             try {
                 positionLayer()
                 val controller = SystemMediaSessions.getPlayingController()
-                val state = (invoke(status, "getState") as Number).toInt()
-                val showing = read(keyguard, "mShowing") as Boolean
-                val gate = VisualizerGate(
-                    enabled = config.enabled,
-                    attached = window.isAttachedToWindow && window.isShown,
-                    awake = window.display?.state == Display.STATE_ON &&
-                        (read(wakefulness, "mWakefulness") as Int) == 2,
-                    dozing = aodTransition || invoke(status, "isDozing") as Boolean ||
-                        (invoke(status, "getDozeAmount") as Float) > 0f,
-                    keyguard = showing && state == 1,
-                    blocked = read(keyguard, "mOccluded") as Boolean ||
-                        read(keyguard, "mKeyguardGoingAway") as Boolean ||
-                        read(keyguard, "mKeyguardFadingAway") as Boolean,
-                    notificationVisible = invoke(expand, "getVisible") as Boolean &&
-                        invoke(expand, "getAppearance") as Boolean &&
-                        (invoke(expand, "getExpandHeight") as Float) > 0f,
-                    controlCenterVisible = invoke(controlCenter, "getExpanded") as Boolean ||
-                        invoke(shade, "getSwitching") as Boolean,
-                    playing = controller != null,
-                    bouncer = read(keyguard, "mPrimaryBouncerShowing") as Boolean,
-                )
+                val gate = if (lineage) lineageHost!!.gate(config.enabled, controller != null) else {
+                    val state = (invoke(status, "getState") as Number).toInt()
+                    val showing = read(keyguard, "mShowing") as Boolean
+                    val gate = VisualizerGate(
+                        enabled = config.enabled,
+                        attached = window.isAttachedToWindow && window.isShown,
+                        awake = window.display?.state == Display.STATE_ON &&
+                            (read(wakefulness, "mWakefulness") as Int) == 2,
+                        dozing = aodTransition || invoke(status, "isDozing") as Boolean ||
+                            (invoke(status, "getDozeAmount") as Float) > 0f,
+                        keyguard = showing && state == 1,
+                        blocked = read(keyguard, "mOccluded") as Boolean ||
+                            read(keyguard, "mKeyguardGoingAway") as Boolean ||
+                            read(keyguard, "mKeyguardFadingAway") as Boolean,
+                        notificationVisible = invoke(expand, "getVisible") as Boolean &&
+                            invoke(expand, "getAppearance") as Boolean &&
+                            (invoke(expand, "getExpandHeight") as Float) > 0f,
+                        controlCenterVisible = invoke(controlCenter, "getExpanded") as Boolean ||
+                            invoke(shade, "getSwitching") as Boolean,
+                        playing = controller != null,
+                        bouncer = read(keyguard, "mPrimaryBouncerShowing") as Boolean,
+                    )
+                    gate
+                }
+
                 IslandVisualizer.setControlCenterVisible(gate.controlCenterVisible)
+                val showing = if (lineage) gate.keyguard else read(keyguard, "mShowing") as Boolean
                 IslandVisualizer.setPanelBlocked(showing || (gate.notificationVisible && !gate.controlCenterVisible) || gate.dozing)
                 if (!gate.capture) {
                     stop()
@@ -314,11 +363,11 @@ object PanelVisualizer {
             } catch (error: Exception) {
                 stop()
                 IslandVisualizer.setPanelBlocked(true)
-                HookLog.error(TAG, "HyperOS state unavailable; visualizer hidden", error)
+                HookLog.error(TAG, "Panel state unavailable; visualizer hidden", error)
             } catch (error: LinkageError) {
                 stop()
                 IslandVisualizer.setPanelBlocked(true)
-                HookLog.error(TAG, "HyperOS state linkage unavailable; visualizer hidden", error)
+                HookLog.error(TAG, "Panel state linkage unavailable; visualizer hidden", error)
             }
         }
 
@@ -384,13 +433,14 @@ object PanelVisualizer {
                     }
                     return null
                 }
-                // Backgrounds also exist inside notification_panel. Draw above that panel,
-                // but below the separate clock, notification and bouncer content roots.
+                // HyperOS needs its panel background below us. The inspected Lineage root
+                // instead places scrims before notification_panel; keep its content above us.
                 val content = directChild("keyguard_root_view")
                     ?: directChild("shared_notification_container")
-                val anchor = content ?: directChild("notification_panel")
+                val anchor = if (lineage) directChild("notification_panel") ?: content
+                    else content ?: directChild("notification_panel")
                     ?: panel.takeIf { it.parent === window }
-                val insertAfter = content == null
+                val insertAfter = !lineage && content == null
                 var target = 0
                 if (anchor != null) {
                     for (i in 0 until window.childCount) {

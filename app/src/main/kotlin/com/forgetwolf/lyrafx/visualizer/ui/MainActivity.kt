@@ -78,6 +78,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun SettingsPage(state: PrefsState, update: ((VisualizerConfig) -> VisualizerConfig) -> Unit, retry: () -> Unit) {
     val config = state.config
+    val supportsIsland = remember { com.forgetwolf.lyrafx.visualizer.hook.HyperOsProfile.compatibility().supportsIsland }
     var pickerOpen by rememberSaveable { mutableStateOf(false) }
     val focus = LocalFocusManager.current
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -98,7 +99,7 @@ private fun SettingsPage(state: PrefsState, update: ((VisualizerConfig) -> Visua
                     }
                 }
             }
-            item(key = "island") {
+            if (supportsIsland) item(key = "island") {
                 Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow) {
                     Row(Modifier.fillMaxWidth().toggleable(value = config.islandEnabled, role = Role.Switch,
                         onValueChange = { value -> update { it.copy(islandEnabled = value) } }).padding(16.dp),
@@ -188,6 +189,8 @@ private fun systemVersionLabel(): String {
     fun property(key: String): String = try {
         Class.forName("android.os.SystemProperties").getMethod("get", String::class.java).invoke(null, key) as? String ?: ""
     } catch (_: Exception) { "" }
+    val lineage = property("ro.lineage.version")
+    if (lineage.isNotBlank()) return "LineageOS $lineage · Android ${Build.VERSION.RELEASE}"
     val version = property("ro.mi.os.version.incremental").ifBlank { Build.VERSION.INCREMENTAL }
     val name = property("ro.mi.os.version.name")
     val major = Regex("(?:^|[^A-Za-z0-9])OS([0-9]+)(?:\\.|$)", RegexOption.IGNORE_CASE)

@@ -1,7 +1,6 @@
 package com.forgetwolf.lyrafx.visualizer.hook
 
 import android.app.Application
-import com.forgetwolf.lyrafx.visualizer.config.HyperOsVersion
 import com.forgetwolf.lyrafx.visualizer.config.LyraFXKeys
 import com.forgetwolf.lyrafx.visualizer.hook.engine.AudioPolicyPrivilegeHooker
 import com.forgetwolf.lyrafx.visualizer.hook.engine.BaseHook
@@ -24,7 +23,7 @@ class ModuleEntry : XposedModule() {
     }
 
     override fun onSystemServerStarting(param: XposedModuleInterface.SystemServerStartingParam) {
-        if (HyperOsProfile.detect() != HyperOsVersion.UNSUPPORTED) {
+        if (HyperOsProfile.compatibility().supported) {
             AudioPolicyPrivilegeHooker.install(this, param.classLoader, systemServer = true)
         }
     }
@@ -32,16 +31,18 @@ class ModuleEntry : XposedModule() {
     override fun onPackageLoaded(param: XposedModuleInterface.PackageLoadedParam) {
         if (initialized || !mainSystemUi || param.packageName != "com.android.systemui") return
         initialized = true
-        val version = HyperOsProfile.detect()
-        if (version == HyperOsVersion.UNSUPPORTED) {
-            HookLog.warning("LyraFX", "Unsupported or ambiguous HyperOS version; preserving SystemUI")
+        val compatibility = HyperOsProfile.compatibility()
+        val version = compatibility.hyperOs
+        if (!compatibility.supported) {
+            HookLog.warning("LyraFX", "Unsupported SystemUI profile; preserving host behavior")
             return
         }
         val loader = param.defaultClassLoader
-        HookLog.info("LyraFX", "Selected $version adapter; runtime contract validation follows")
+        HookLog.info("LyraFX", "Selected $compatibility adapter; runtime contract validation follows")
         AudioPolicyPrivilegeHooker.install(this, loader, systemServer = false)
-        PanelVisualizer.install(this, loader, version)
-        if (version == HyperOsVersion.HYPER4) IslandVisualizer.install(this, loader)
+        if (compatibility.lineageLegacy) PanelVisualizer.installLineage(this, loader)
+        else PanelVisualizer.install(this, loader, version)
+        if (compatibility.supportsIsland) IslandVisualizer.install(this, loader)
         val engine = BaseHook(this, "LyraFXLifecycle")
         lifecycle = engine.transaction("application") {
             val appClass = loader.loadClass(param.applicationInfo.className ?: "android.app.Application")
@@ -52,11 +53,11 @@ class ModuleEntry : XposedModule() {
                 appReady = true
                 reader = LyraFXConfigReader(getRemotePreferences(LyraFXKeys.GROUP)) { config ->
                     PanelVisualizer.setConfiguration(config)
-                    IslandVisualizer.setConfiguration(config)
+                    if (compatibility.supportsIsland) IslandVisualizer.setConfiguration(config)
                 }
                     .also { it.start() }
                 SystemMediaSessions.start(application)
-                IslandVisualizer.activate(application)
+                if (compatibility.supportsIsland) IslandVisualizer.activate(application)
                 PanelVisualizer.activate()
             }
         }
