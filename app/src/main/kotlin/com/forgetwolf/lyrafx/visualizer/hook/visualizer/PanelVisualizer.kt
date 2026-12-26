@@ -1,5 +1,6 @@
 package com.forgetwolf.lyrafx.visualizer.hook.visualizer
 
+import com.forgetwolf.lyrafx.visualizer.hook.engine.StartupTrace
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -45,6 +46,7 @@ object PanelVisualizer {
     private var pendingBinding: (() -> Unit)? = null
 
     fun install(module: XposedModule, loader: ClassLoader, version: HyperOsVersion) {
+        StartupTrace.event("panel.install-enter", "adapter=$version installed=$installed")
         if (installed) return
         installed = true
         val hook = BaseHook(module, TAG)
@@ -55,7 +57,9 @@ object PanelVisualizer {
             require(constructors.size == 1) { "Unexpected HyperOS panel constructor contract" }
             after(constructors.single(), "panel-ctor") { chain, _ ->
                 val owner = chain.thisObject ?: return@after
+                StartupTrace.event("panel.constructor-after", "owner=${StartupTrace.identity(owner)} ready=$ready active=$active")
                 main.post {
+                    StartupTrace.event("panel.bind-dispatch", "ready=$ready active=$active")
                     if (!ready) return@post
                     val bind: () -> Unit = {
                         runCatching {
@@ -84,6 +88,7 @@ object PanelVisualizer {
 
     /** Android 15 / Lineage 22.2 legacy shade only; all fields are validated on attachment. */
     fun installLineage(module: XposedModule, loader: ClassLoader) {
+        StartupTrace.event("panel.install-enter", "adapter=lineage22 installed=$installed")
         if (installed) return
         installed = true
         val hook = BaseHook(module, TAG)
@@ -93,7 +98,9 @@ object PanelVisualizer {
             require(constructors.size == 1) { "Unexpected Lineage panel constructor contract" }
             after(constructors.single(), "panel-ctor") { chain, _ ->
                 val owner = chain.thisObject ?: return@after
+                StartupTrace.event("panel.constructor-after", "owner=${StartupTrace.identity(owner)} ready=$ready active=$active")
                 main.post {
+                    StartupTrace.event("panel.bind-dispatch", "ready=$ready active=$active")
                     if (!ready) return@post
                     val bind: () -> Unit = {
                         runCatching {
@@ -110,10 +117,12 @@ object PanelVisualizer {
             }
         }
         ready = installedHandle != null
+        StartupTrace.event("panel.install-result", "adapter=lineage22 ready=$ready")
     }
 
     /** Activate after host application context, configuration and media setup are ready. */
     fun activate() {
+        StartupTrace.event("panel.activate", "ready=$ready hasBinding=${binding != null} pending=${pendingBinding != null}")
         active = true
         pendingBinding?.invoke()
         pendingBinding = null
@@ -123,23 +132,29 @@ object PanelVisualizer {
         View.OnAttachStateChangeListener {
         private var session: Session? = null
         fun attach() {
+            StartupTrace.event("panel.binding-created", "lineage=$lineage panel=${StartupTrace.identity(panel)} attached=${panel.isAttachedToWindow} parent=${StartupTrace.identity(panel.parent)}")
             panel.addOnAttachStateChangeListener(this)
             if (panel.isAttachedToWindow) onViewAttachedToWindow(panel)
         }
         override fun onViewAttachedToWindow(view: View) {
+            StartupTrace.event("panel.attached", "lineage=$lineage hasSession=${session != null}")
             if (session != null) return
             val candidate = runCatching { Session(owner, panel, loader, lineage) }.getOrElse {
                 HookLog.error(TAG, "HyperOS visualizer session unavailable", it)
                 return
             }
             session = candidate
-            runCatching { candidate.attach() }.onFailure {
+            runCatching {
+                candidate.attach()
+                StartupTrace.event("panel.session-attached", "lineage=$lineage")
+            }.onFailure {
                 candidate.close()
                 session = null
                 HookLog.error(TAG, "HyperOS visualizer attachment failed", it)
             }
         }
         override fun onViewDetachedFromWindow(view: View) {
+            StartupTrace.event("panel.detached", "lineage=$lineage")
             session?.close()
             session = null
         }
@@ -172,6 +187,7 @@ object PanelVisualizer {
         private var currentBarCount = SpectrumLimits.DEFAULT_BAR_COUNT
         private var closed = false
         private var requested = false
+        private var tracedGate: VisualizerGate? = null
         private var playingToken: android.media.session.MediaSession.Token? = null
         private var coverToken: android.media.session.MediaSession.Token? = null
         private var coverMetadata: MediaMetadata? = null // latest event snapshot
@@ -330,6 +346,10 @@ object PanelVisualizer {
                     gate
                 }
 
+                if (tracedGate != gate) {
+                    tracedGate = gate
+                    StartupTrace.event("panel.gate-changed", "lineage=$lineage gate=$gate capture=${gate.capture}")
+                }
                 IslandVisualizer.setControlCenterVisible(gate.controlCenterVisible)
                 val showing = if (lineage) gate.keyguard else read(keyguard, "mShowing") as Boolean
                 IslandVisualizer.setPanelBlocked(showing || (gate.notificationVisible && !gate.controlCenterVisible) || gate.dozing)
@@ -399,6 +419,7 @@ object PanelVisualizer {
             }
 
         private fun captureReady(backend: Int, ready: Boolean) {
+            StartupTrace.event("capture.ready", "backend=$backend ready=$ready requested=$requested closed=$closed")
             if (closed || !requested || activeBackend != backend) return
             if (ready) spectrum.setRunning(true)
             else stop() // invalidate pending frames; retry only on a later host/media event

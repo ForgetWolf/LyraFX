@@ -20,18 +20,21 @@ internal class BaseHook(private val module: XposedModule, private val tag: Strin
 
     fun failure(id: String, error: Throwable) {
         if (warned.add(id)) {
-            Log.w(tag, "$id: preserving host behavior (${error.javaClass.simpleName})")
+            StartupTrace.event("hook.failure", "tag=$tag id=$id error=${error.javaClass.name} message=${error.message}")
+            Log.w(tag, "$id: preserving host behavior (${error.javaClass.simpleName})", error)
             module.log(Log.ERROR, tag, "$id: preserving host behavior", error)
         }
     }
 
     fun transaction(id: String, install: Installation.() -> Unit): AutoCloseable? {
+        StartupTrace.event("hook.install-begin", "tag=$tag id=$id")
         val installation = Installation(id)
         var complete = false
         return try {
             installation.install()
             log("$id: installed ${installation.handles.size} hooks")
             complete = true
+            StartupTrace.event("hook.install-complete", "tag=$tag id=$id count=${installation.handles.size}")
             installation
         } catch (error: Exception) {
             failure("$id.install", error)
