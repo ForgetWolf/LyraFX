@@ -23,6 +23,7 @@ internal class LineSpectrumView(context: Context) : View(context) {
     private var presentationVisible = true
     private var traceFirstDraw = false
     private var traceFirstSampleDraw = false
+    private var traceFirstPixelDraw = false
 
     init {
         isClickable = false
@@ -69,6 +70,7 @@ internal class LineSpectrumView(context: Context) : View(context) {
         presentationVisible = value
         traceFirstDraw = value
         traceFirstSampleDraw = value
+        traceFirstPixelDraw = value
         lastFrame = 0L
         if (value && running) targets.copyInto(levels)
         visibility = if (running && value) VISIBLE else GONE
@@ -81,6 +83,7 @@ internal class LineSpectrumView(context: Context) : View(context) {
         running = value
         traceFirstDraw = value
         traceFirstSampleDraw = value
+        traceFirstPixelDraw = value
         targets.fill(0f)
         levels.fill(0f)
         lastFrame = 0L
@@ -113,18 +116,24 @@ internal class LineSpectrumView(context: Context) : View(context) {
         }
         paint.strokeWidth = barWidth
         var moving = false
+        var pixelHeightBar = false
         for (i in 0 until barCount) {
             val target = if (now - lastSample > 350) 0f else targets[i]
             val tau = if (target > levels[i]) 45f else 150f
             levels[i] += (target - levels[i]) * (1f - exp(-elapsed / tau))
             if (levels[i] < 0.001f && target == 0f) levels[i] = 0f
             moving = moving || levels[i] > 0f || target > 0f
+            pixelHeightBar = pixelHeightBar || levels[i] * maxHeight >= 1f
             val x = i * step + barWidth * 0.5f
             val offset = i * 4
             lines[offset] = x
             lines[offset + 1] = bottom
             lines[offset + 2] = x
             lines[offset + 3] = bottom - levels[i] * maxHeight
+        }
+        if (traceFirstPixelDraw && pixelHeightBar) {
+            traceFirstPixelDraw = false
+            PanelTiming.event("view.first-pixel-height-draw", "view=${PanelTiming.id(this)} sampleAge=${now - lastSample}")
         }
         canvas.drawLines(lines, 0, barCount * 4, paint)
         // New samples restart drawing; silence does not keep a permanent frame loop alive.

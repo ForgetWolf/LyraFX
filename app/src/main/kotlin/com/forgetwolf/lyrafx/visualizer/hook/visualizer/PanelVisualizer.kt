@@ -77,11 +77,14 @@ object PanelVisualizer {
                 else main.post { binding?.setAodTransition(entering) }
             }
         }
+        if (version == HyperOsVersion.HYPER4) BouncerExitDiagnostics.install(module, loader)
         if (installedHandle != null) {
             ready = true
             HookLog.info(TAG, "HyperOS panel visualizer adapter installed")
         }
     }
+
+    internal fun matchesDiagnosticKeyguard(source: Any): Boolean = binding?.matchesDiagnosticKeyguard(source) == true
 
     /** Activate after host application context, configuration and media setup are ready. */
     fun activate() {
@@ -120,6 +123,7 @@ object PanelVisualizer {
         }
         fun setAodTransition(entering: Boolean) = session?.setAodTransition(entering)
         fun configurationChanged() = session?.configurationChanged()
+        fun matchesDiagnosticKeyguard(source: Any) = session?.matchesDiagnosticKeyguard(source) == true
     }
 
     private class Session(
@@ -269,6 +273,8 @@ object PanelVisualizer {
             addMethod.invoke(source, proxy)
             removals += { removeMethod.invoke(source, proxy) }
         }
+
+        fun matchesDiagnosticKeyguard(source: Any) = ::keyguard.isInitialized && keyguard === source
 
         fun configurationChanged() {
             if (!config.enabled) stop()

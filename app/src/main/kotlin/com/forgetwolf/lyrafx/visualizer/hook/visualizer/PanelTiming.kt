@@ -12,7 +12,7 @@ internal object PanelTiming {
     fun event(stage: String, detail: String = "") {
         val seq = sequence.incrementAndGet()
         if (seq > 1500) return
-        val message = "panel-v1 #$seq t=${SystemClock.uptimeMillis()} pid=${Process.myPid()} tid=${Process.myTid()} $stage $detail"
+        val message = "panel-v2 #$seq t=${SystemClock.uptimeMillis()} pid=${Process.myPid()} tid=${Process.myTid()} $stage $detail"
         Log.i("LyraFXPanelDiag", message)
         try { HookLog.info("LyraFXPanelDiag", message) }
         catch (_: Exception) { }
