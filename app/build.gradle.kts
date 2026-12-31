@@ -6,7 +6,7 @@ android {
     namespace = "com.forgetwolf.lyrafx.visualizer"
     compileSdk = 37
     defaultConfig {
-        applicationId = "com.forgetwolf.lyrafx"
+        applicationId = "net.forgetwolf.lyrafx"
         minSdk = 34
         targetSdk = 37
         versionCode = 1
