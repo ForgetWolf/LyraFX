@@ -143,7 +143,7 @@ private fun SettingsPage(state: PrefsState, update: ((VisualizerConfig) -> Visua
     val titleLineHeight = MaterialTheme.typography.headlineMedium.lineHeight
     val expandedHeight = with(LocalDensity.current) { titleLineHeight.toDp() } + 88.dp
     LargeTopAppBar(
-        title = { Text("LyraFX Visualizer") },
+        title = { Text("LyraFX") },
         expandedHeight = expandedHeight,
         scrollBehavior = scroll,
     )
@@ -163,7 +163,7 @@ private fun SettingsPage(state: PrefsState, update: ((VisualizerConfig) -> Visua
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(if (state.frameworkReady) "已启用" else "未启用", style = MaterialTheme.typography.titleLarge.let { it.copy(fontSize = it.fontSize * 0.8f, lineHeight = it.lineHeight * 0.8f) })
-                Text("0.1.Beta", style = MaterialTheme.typography.bodyMedium.let { it.copy(fontSize = it.fontSize * 0.8f, lineHeight = it.lineHeight * 0.8f) })
+                Text("0.1", style = MaterialTheme.typography.bodyMedium.let { it.copy(fontSize = it.fontSize * 0.8f, lineHeight = it.lineHeight * 0.8f) })
             }
             val framework = state.frameworkName?.let { name -> "$name · API ${state.frameworkApi}" } ?: "框架未连接"
             Text(framework, style = MaterialTheme.typography.bodyMedium.let { it.copy(fontSize = it.fontSize * 0.8f, lineHeight = it.lineHeight * 0.8f) })

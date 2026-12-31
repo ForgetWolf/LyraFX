@@ -281,6 +281,7 @@ object PanelVisualizer {
                         invoke(shade, "getSwitching") as Boolean,
                     playing = controller != null,
                     bouncer = read(keyguard, "mPrimaryBouncerShowing") as Boolean,
+                    backgroundLayer = config.layer == DisplayLayer.BACKGROUND,
                 )
                 IslandVisualizer.setControlCenterVisible(gate.controlCenterVisible)
                 IslandVisualizer.setPanelBlocked(showing || (gate.notificationVisible && !gate.controlCenterVisible) || gate.dozing)

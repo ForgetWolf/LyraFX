@@ -6,19 +6,31 @@ android {
     namespace = "com.forgetwolf.lyrafx.visualizer"
     compileSdk = 37
     defaultConfig {
-        applicationId = "com.forgetwolf.lyrafx.visualizer"
+        applicationId = "com.forgetwolf.lyrafx"
         minSdk = 34
         targetSdk = 37
         versionCode = 1
-        versionName = "0.1.Beta"
+        versionName = "0.1"
     }
     buildFeatures { compose = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+    val releaseKeystore = providers.environmentVariable("LYRAFX_KEYSTORE_PATH").orNull
+    signingConfigs {
+        if (releaseKeystore != null) {
+            create("ciRelease") {
+                storeFile = file(releaseKeystore)
+                storePassword = providers.environmentVariable("KEYSTORE_PASSWORD").get()
+                keyAlias = providers.environmentVariable("KEY_ALIAS").get()
+                keyPassword = providers.environmentVariable("KEY_PASSWORD").get()
+            }
+        }
+    }
     buildTypes {
         release {
+            if (releaseKeystore != null) signingConfig = signingConfigs.getByName("ciRelease")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")

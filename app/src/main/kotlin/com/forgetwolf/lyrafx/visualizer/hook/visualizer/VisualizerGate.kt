@@ -12,8 +12,10 @@ internal data class VisualizerGate(
     val controlCenterVisible: Boolean,
     val playing: Boolean,
     val bouncer: Boolean = false,
+    val backgroundLayer: Boolean = false,
 ) {
     val capture: Boolean
         get() = enabled && attached && awake && !dozing && !blocked &&
-            !controlCenterVisible && (keyguard || bouncer || notificationVisible) && playing
+            !controlCenterVisible && !(bouncer && backgroundLayer) &&
+            (keyguard || bouncer || notificationVisible) && playing
 }

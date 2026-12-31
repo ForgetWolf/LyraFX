@@ -34,7 +34,6 @@ class LyraFXConfigReader(
                 started = true
                 refresh()
             } catch (error: Exception) {
-                IslandDiagnostics.error("configListenerError", error)
                 Log.w("LyraFX", "Configuration listener unavailable", error)
             }
         }
@@ -44,14 +43,12 @@ class LyraFXConfigReader(
         if (closed) return
         val next = try { VisualizerConfig.decode(preferences.all) }
         catch (error: Exception) {
-            IslandDiagnostics.error("configReadError", error)
             // Preserve the last successfully read snapshot during a transient framework failure.
             Log.w("LyraFX", "Configuration read failed; retaining previous values", error)
             return
         }
         if (current.getAndSet(next) != next || !delivered) {
             try {
-                IslandDiagnostics.event("configRead", "panel=${next.enabled} island=${next.islandEnabled}")
                 onChanged(next); delivered = true
             }
             catch (error: Exception) { Log.w("LyraFX", "Configuration application failed", error) }
