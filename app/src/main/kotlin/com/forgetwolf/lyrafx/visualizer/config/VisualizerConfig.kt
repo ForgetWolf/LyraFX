@@ -6,6 +6,7 @@ object LyraFXKeys {
     const val SCHEMA = "schema_version"
     const val VERSION = 1
     const val ENABLED = "enabled"
+    const val ISLAND = "island_enabled"
     const val COLOR_MODE = "color_mode"
     const val FIXED_COLOR = "fixed_color"
     const val BACKEND = "capture_backend"
@@ -20,6 +21,7 @@ enum class DisplayLayer(val wire: Int) { BACKGROUND(0), FOREGROUND(1) }
 
 data class VisualizerConfig(
     val enabled: Boolean = false,
+    val islandEnabled: Boolean = false,
     val colorMode: ColorMode = ColorMode.COVER,
     val fixedColor: Int = 0xFF90CAF9.toInt(),
     val backend: CaptureBackend = CaptureBackend.AUDIO_POLICY,
@@ -32,7 +34,7 @@ data class VisualizerConfig(
         barCount = barCount.coerceIn(8, 96), barWidthPercent = barWidthPercent.coerceIn(20, 100))
 
     fun encode(): Map<String, Any> = normalized().let { c -> mapOf(
-        LyraFXKeys.SCHEMA to LyraFXKeys.VERSION, LyraFXKeys.ENABLED to c.enabled,
+        LyraFXKeys.SCHEMA to LyraFXKeys.VERSION, LyraFXKeys.ENABLED to c.enabled, LyraFXKeys.ISLAND to c.islandEnabled,
         LyraFXKeys.COLOR_MODE to c.colorMode.wire, LyraFXKeys.FIXED_COLOR to c.fixedColor,
         LyraFXKeys.BACKEND to c.backend.wire, LyraFXKeys.LAYER to c.layer.wire,
         LyraFXKeys.HEIGHT to c.heightPercent, LyraFXKeys.COUNT to c.barCount,
@@ -43,6 +45,7 @@ data class VisualizerConfig(
             if (values[LyraFXKeys.SCHEMA] != LyraFXKeys.VERSION) return VisualizerConfig()
             return VisualizerConfig(
                 enabled = values[LyraFXKeys.ENABLED] as? Boolean ?: false,
+                islandEnabled = values[LyraFXKeys.ISLAND] as? Boolean ?: false,
                 colorMode = ColorMode.entries.firstOrNull { it.wire == values[LyraFXKeys.COLOR_MODE] } ?: ColorMode.COVER,
                 fixedColor = values[LyraFXKeys.FIXED_COLOR] as? Int ?: 0xFF90CAF9.toInt(),
                 backend = CaptureBackend.entries.firstOrNull { it.wire == values[LyraFXKeys.BACKEND] } ?: CaptureBackend.AUDIO_POLICY,

@@ -48,7 +48,9 @@ class LyraFXConfigReader(
             return
         }
         if (current.getAndSet(next) != next || !delivered) {
-            try { onChanged(next); delivered = true }
+            try {
+                onChanged(next); delivered = true
+            }
             catch (error: Exception) { Log.w("LyraFX", "Configuration application failed", error) }
             catch (error: LinkageError) { Log.w("LyraFX", "Configuration consumer unavailable", error) }
         }

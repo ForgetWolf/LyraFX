@@ -78,6 +78,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun SettingsPage(state: PrefsState, update: ((VisualizerConfig) -> VisualizerConfig) -> Unit, retry: () -> Unit) {
     val config = state.config
+    val supportsIsland = remember { com.forgetwolf.lyrafx.visualizer.hook.HyperOsProfile.compatibility().supportsIsland }
     var pickerOpen by rememberSaveable { mutableStateOf(false) }
     val focus = LocalFocusManager.current
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -95,6 +96,16 @@ private fun SettingsPage(state: PrefsState, update: ((VisualizerConfig) -> Visua
                         verticalAlignment = Alignment.CenterVertically) {
                         Text("启用音频可视化", Modifier.weight(1f), style = subItemTextStyle())
                         Switch(checked = config.enabled, onCheckedChange = null)
+                    }
+                }
+            }
+            if (supportsIsland) item(key = "island") {
+                Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                    Row(Modifier.fillMaxWidth().toggleable(value = config.islandEnabled, role = Role.Switch,
+                        onValueChange = { value -> update { it.copy(islandEnabled = value) } }).padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text("超级岛真实采样", Modifier.weight(1f), style = subItemTextStyle())
+                        Switch(checked = config.islandEnabled, onCheckedChange = null)
                     }
                 }
             }
@@ -133,7 +144,7 @@ private fun SettingsPage(state: PrefsState, update: ((VisualizerConfig) -> Visua
     val titleLineHeight = MaterialTheme.typography.headlineMedium.lineHeight
     val expandedHeight = with(LocalDensity.current) { titleLineHeight.toDp() } + 88.dp
     LargeTopAppBar(
-        title = { Text("LyraFX Visualizer") },
+        title = { Text("LyraFX") },
         expandedHeight = expandedHeight,
         scrollBehavior = scroll,
     )
@@ -153,7 +164,7 @@ private fun SettingsPage(state: PrefsState, update: ((VisualizerConfig) -> Visua
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(if (state.frameworkReady) "已启用" else "未启用", style = MaterialTheme.typography.titleLarge.let { it.copy(fontSize = it.fontSize * 0.8f, lineHeight = it.lineHeight * 0.8f) })
-                Text("0.1.Beta", style = MaterialTheme.typography.bodyMedium.let { it.copy(fontSize = it.fontSize * 0.8f, lineHeight = it.lineHeight * 0.8f) })
+                Text("0.1", style = MaterialTheme.typography.bodyMedium.let { it.copy(fontSize = it.fontSize * 0.8f, lineHeight = it.lineHeight * 0.8f) })
             }
             val framework = state.frameworkName?.let { name -> "$name · API ${state.frameworkApi}" } ?: "框架未连接"
             Text(framework, style = MaterialTheme.typography.bodyMedium.let { it.copy(fontSize = it.fontSize * 0.8f, lineHeight = it.lineHeight * 0.8f) })
@@ -178,6 +189,8 @@ private fun systemVersionLabel(): String {
     fun property(key: String): String = try {
         Class.forName("android.os.SystemProperties").getMethod("get", String::class.java).invoke(null, key) as? String ?: ""
     } catch (_: Exception) { "" }
+    val lineage = property("ro.lineage.version")
+    if (lineage.isNotBlank()) return "LineageOS $lineage · Android ${Build.VERSION.RELEASE}"
     val version = property("ro.mi.os.version.incremental").ifBlank { Build.VERSION.INCREMENTAL }
     val name = property("ro.mi.os.version.name")
     val major = Regex("(?:^|[^A-Za-z0-9])OS([0-9]+)(?:\\.|$)", RegexOption.IGNORE_CASE)

@@ -4,12 +4,16 @@ import com.forgetwolf.lyrafx.visualizer.config.HyperOsVersion
 import java.lang.reflect.Method
 
 internal object HyperOsProfile {
-    fun detect(): HyperOsVersion = try {
-        val getter = Class.forName("android.os.SystemProperties").getMethod("get", String::class.java)
-        val values = listOf("ro.mi.os.version.name", "ro.mi.os.version.incremental", "ro.build.version.incremental")
-            .map { getter.invoke(null, it) as? String ?: "" }
-        HyperOsVersion.detect(*values.toTypedArray())
-    } catch (_: Exception) { HyperOsVersion.UNSUPPORTED }
+    fun compatibility(): com.forgetwolf.lyrafx.visualizer.config.SystemCompatibility {
+        fun property(key: String): String = try {
+            Class.forName("android.os.SystemProperties").getMethod("get", String::class.java)
+                .invoke(null, key) as? String ?: ""
+        } catch (_: Exception) { "" }
+        return com.forgetwolf.lyrafx.visualizer.config.SystemCompatibility.detect(
+            android.os.Build.VERSION.SDK_INT, property("ro.lineage.version"),
+            property("ro.mi.os.version.name"), property("ro.mi.os.version.incremental"),
+            property("ro.build.version.incremental"))
+    }
 
     fun aodMethod(loader: ClassLoader, version: HyperOsVersion): Method {
         val bool = Boolean::class.javaPrimitiveType!!
