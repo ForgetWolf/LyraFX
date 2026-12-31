@@ -41,6 +41,7 @@ internal class AudioPolicyCapture(
     private val latest = FloatArray(SpectrumLimits.MAX_BAR_COUNT)
     private val delivery = FloatArray(SpectrumLimits.MAX_BAR_COUNT)
     private var pending = false
+    private var tracedDeliveryTicket = -1
     private var pendingGeneration = 0
     private var pendingCount = SpectrumLimits.DEFAULT_BAR_COUNT
     @Volatile private var barCount = SpectrumLimits.DEFAULT_BAR_COUNT
@@ -56,7 +57,13 @@ internal class AudioPolicyCapture(
             ticket = pendingGeneration
             pending = false
         }
-        if (!closed && generation.get() == ticket) onLevels(delivery, count)
+        if (!closed && generation.get() == ticket) {
+            if (tracedDeliveryTicket != ticket) {
+                tracedDeliveryTicket = ticket
+                PanelTiming.event("policy.first-main-delivery", "capture=${PanelTiming.id(this)} ticket=$ticket count=$count")
+            }
+            onLevels(delivery, count)
+        }
     }
 
     override fun setBarCount(count: Int) {
@@ -218,12 +225,22 @@ internal class AudioPolicyCapture(
                 val levels = FloatArray(SpectrumLimits.MAX_BAR_COUNT)
                 val fft = PcmFftEngine(AudioPolicyPrivilegeHooker.SAMPLE_RATE)
 
+                var tracedPcm = false
+                var tracedFft = false
                 while (!cancelled.get() && generation.get() == ticket) {
                     val read = sink.read(readBuf, 0, readBuf.size, AudioRecord.READ_BLOCKING)
                     if (cancelled.get() || generation.get() != ticket) break
                     check(read > 0) { "AudioRecord.read returned $read" }
+                    if (!tracedPcm) {
+                        tracedPcm = true
+                        PanelTiming.event("policy.first-pcm", "capture=${PanelTiming.id(this@AudioPolicyCapture)} ticket=$ticket samples=$read")
+                    }
                     val count = barCount
                     fft.process(readBuf, read, levels, count)
+                    if (!tracedFft) {
+                        tracedFft = true
+                        PanelTiming.event("policy.first-process-returned", "capture=${PanelTiming.id(this@AudioPolicyCapture)} ticket=$ticket count=$count")
+                    }
                     synchronized(lock) {
                         if (generation.get() != ticket) return
                         levels.copyInto(latest, endIndex = count)

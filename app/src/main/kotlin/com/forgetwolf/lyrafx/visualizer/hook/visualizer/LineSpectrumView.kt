@@ -21,6 +21,8 @@ internal class LineSpectrumView(context: Context) : View(context) {
     private var lastSample = 0L
     private var running = false
     private var presentationVisible = true
+    private var traceFirstDraw = false
+    private var traceFirstSampleDraw = false
 
     init {
         isClickable = false
@@ -63,7 +65,10 @@ internal class LineSpectrumView(context: Context) : View(context) {
     /** Hide without stopping capture; incoming samples keep the next visible frame current. */
     fun setPresentationVisible(value: Boolean) {
         if (presentationVisible == value) return
+        PanelTiming.event("view.presentation", "view=${PanelTiming.id(this)} visible=$value running=$running sampleAge=${if (lastSample == 0L) -1 else SystemClock.uptimeMillis() - lastSample}")
         presentationVisible = value
+        traceFirstDraw = value
+        traceFirstSampleDraw = value
         lastFrame = 0L
         if (value && running) targets.copyInto(levels)
         visibility = if (running && value) VISIBLE else GONE
@@ -72,7 +77,10 @@ internal class LineSpectrumView(context: Context) : View(context) {
 
     fun setRunning(value: Boolean) {
         if (running == value) return
+        PanelTiming.event("view.running", "view=${PanelTiming.id(this)} running=$value presentation=$presentationVisible")
         running = value
+        traceFirstDraw = value
+        traceFirstSampleDraw = value
         targets.fill(0f)
         levels.fill(0f)
         lastFrame = 0L
@@ -95,6 +103,14 @@ internal class LineSpectrumView(context: Context) : View(context) {
         val duty = barWidthPercent / 100f
         val step = totalWidth / (barCount - 1 + duty)
         val barWidth = step * duty
+        if (traceFirstDraw) {
+            traceFirstDraw = false
+            PanelTiming.event("view.first-draw", "view=${PanelTiming.id(this)} width=$width height=$height sampleAge=${if (lastSample == 0L) -1 else now - lastSample} shown=$isShown alpha=$alpha")
+        }
+        if (traceFirstSampleDraw && lastSample != 0L) {
+            traceFirstSampleDraw = false
+            PanelTiming.event("view.first-sample-draw", "view=${PanelTiming.id(this)} sampleAge=${now - lastSample}")
+        }
         paint.strokeWidth = barWidth
         var moving = false
         for (i in 0 until barCount) {

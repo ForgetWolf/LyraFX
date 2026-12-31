@@ -10,6 +10,7 @@ import android.media.session.PlaybackState
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.Display
 import android.view.View
 import android.view.ViewGroup
@@ -141,6 +142,12 @@ object PanelVisualizer {
         private var currentBarCount = SpectrumLimits.DEFAULT_BAR_COUNT
         private var closed = false
         private var requested = false
+        private var captureEpoch = 0
+        private var firstFft = false
+        private var lastGate: VisualizerGate? = null
+        private var lastHostState = ""
+        private var lastHostLog = 0L
+        private val callbackTimes = ConcurrentHashMap<String, Long>()
         private var playingToken: android.media.session.MediaSession.Token? = null
         private var coverToken: android.media.session.MediaSession.Token? = null
         private var coverMetadata: MediaMetadata? = null // latest event snapshot
@@ -159,7 +166,15 @@ object PanelVisualizer {
         private lateinit var shade: Any
         private lateinit var controlCenter: Any
         private val config get() = configuration
-        private val refresh = Runnable { if (!closed) update() }
+        @Volatile private var refreshQueuedAt = 0L
+        private val refresh = Runnable {
+            val queued = refreshQueuedAt
+            refreshQueuedAt = 0L
+            if (queued != 0L && SystemClock.uptimeMillis() - queued >= 50) {
+                PanelTiming.event("refresh.delayed", "waitMs=${SystemClock.uptimeMillis() - queued}")
+            }
+            if (!closed) update()
+        }
         private val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
                 if (intent.action == Intent.ACTION_SCREEN_OFF) stop()
@@ -206,6 +221,7 @@ object PanelVisualizer {
             window.addView(spectrum, 0, FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
             ))
+            PanelTiming.event("panel.attached", "view=${PanelTiming.id(spectrum)} window=${PanelTiming.id(window)} layer=${config.layer}")
             window.addOnLayoutChangeListener(layoutListener)
             SystemMediaSessions.registerListener(mediaListener)
             val filter = IntentFilter().apply {
@@ -229,6 +245,13 @@ object PanelVisualizer {
                     "equals" -> instance === args?.getOrNull(0)
                     "toString" -> "LyraFX:$name"
                     else -> {
+                        val now = SystemClock.uptimeMillis()
+                        val callbackKey = "${source.javaClass.name}:${method.name}"
+                        val previous = callbackTimes[callbackKey]
+                        if (previous == null || now - previous >= 100) {
+                            callbackTimes[callbackKey] = now
+                            PanelTiming.event("host.callback", "source=${source.javaClass.simpleName} method=${method.name}")
+                        }
                         // Stop before scheduling when sleep begins, without waiting for a frame.
                         if (method.name == "onStartedGoingToSleep" && Looper.myLooper() == Looper.getMainLooper()) stop()
                         if (method.name == "onStartedWakingUp") {
@@ -253,6 +276,7 @@ object PanelVisualizer {
         }
 
         private fun schedule() {
+            if (refreshQueuedAt == 0L) refreshQueuedAt = SystemClock.uptimeMillis()
             main.removeCallbacks(refresh)
             main.post(refresh)
         }
@@ -263,26 +287,38 @@ object PanelVisualizer {
                 val controller = SystemMediaSessions.getPlayingController()
                 val state = (invoke(status, "getState") as Number).toInt()
                 val showing = read(keyguard, "mShowing") as Boolean
+                val panelVisible = invoke(expand, "getVisible") as Boolean
+                val appearance = invoke(expand, "getAppearance") as Boolean
+                val expandHeight = invoke(expand, "getExpandHeight") as Float
+                val wakeState = read(wakefulness, "mWakefulness") as Int
+                val hostDozing = invoke(status, "isDozing") as Boolean
+                val dozeAmount = invoke(status, "getDozeAmount") as Float
+                val occluded = read(keyguard, "mOccluded") as Boolean
+                val goingAway = read(keyguard, "mKeyguardGoingAway") as Boolean
+                val fadingAway = read(keyguard, "mKeyguardFadingAway") as Boolean
                 val gate = VisualizerGate(
                     enabled = config.enabled,
                     attached = window.isAttachedToWindow && window.isShown,
                     awake = window.display?.state == Display.STATE_ON &&
-                        (read(wakefulness, "mWakefulness") as Int) == 2,
-                    dozing = aodTransition || invoke(status, "isDozing") as Boolean ||
-                        (invoke(status, "getDozeAmount") as Float) > 0f,
+                        wakeState == 2,
+                    dozing = aodTransition || hostDozing || dozeAmount > 0f,
                     keyguard = showing && state == 1,
-                    blocked = read(keyguard, "mOccluded") as Boolean ||
-                        read(keyguard, "mKeyguardGoingAway") as Boolean ||
-                        read(keyguard, "mKeyguardFadingAway") as Boolean,
-                    notificationVisible = invoke(expand, "getVisible") as Boolean &&
-                        invoke(expand, "getAppearance") as Boolean &&
-                        (invoke(expand, "getExpandHeight") as Float) > 0f,
+                    blocked = occluded || goingAway || fadingAway,
+                    notificationVisible = panelVisible && appearance && expandHeight > 0f,
                     controlCenterVisible = invoke(controlCenter, "getExpanded") as Boolean ||
                         invoke(shade, "getSwitching") as Boolean,
                     playing = controller != null,
                     bouncer = read(keyguard, "mPrimaryBouncerShowing") as Boolean,
                     backgroundLayer = config.layer == DisplayLayer.BACKGROUND,
                 )
+                val hostState = "panelVisible=$panelVisible appearance=$appearance height=${expandHeight.toInt()} state=$state showing=$showing wake=$wakeState aod=$aodTransition dozing=$hostDozing dozeAmount=$dozeAmount occluded=$occluded goingAway=$goingAway fadingAway=$fadingAway"
+                val now = SystemClock.uptimeMillis()
+                if (gate != lastGate || (hostState != lastHostState && now - lastHostLog >= 100)) {
+                    PanelTiming.event("gate", "$hostState gate=$gate capture=${gate.capture} visible=${gate.visible} requested=$requested epoch=$captureEpoch view=${PanelTiming.id(spectrum)}")
+                    lastGate = gate
+                    lastHostState = hostState
+                    lastHostLog = now
+                }
                 IslandVisualizer.setControlCenterVisible(gate.controlCenterVisible)
                 IslandVisualizer.setPanelBlocked(showing || (gate.notificationVisible && !gate.controlCenterVisible) || gate.dozing)
                 spectrum.setPresentationVisible(gate.visible)
@@ -308,6 +344,9 @@ object PanelVisualizer {
                     val capture = captureFor(backend)
                     activeCapture = capture
                     capture.setBarCount(currentBarCount)
+                    captureEpoch++
+                    firstFft = false
+                    PanelTiming.event("capture.start", "epoch=$captureEpoch backend=$backend view=${PanelTiming.id(spectrum)}")
                     capture.start(uid)
                     val modeName = if (backend == CaptureBackend.AUDIO_POLICY.wire) "AudioPolicy uid=$uid" else "Visualizer(0)"
                     HookLog.info(TAG, "FFT requested for ${selectedController.packageName} ($modeName)")
@@ -337,7 +376,13 @@ object PanelVisualizer {
             if (backend == CaptureBackend.VISUALIZER.wire) {
                 visualizerCapture ?: VisualizerCapture(
                     onLevels = { values, count ->
-                        if (requested && !closed && activeBackend == backend) spectrum.submit(values, count)
+                        if (requested && !closed && activeBackend == backend) {
+                            if (!firstFft) {
+                                firstFft = true
+                                PanelTiming.event("fft.first-delivered", "epoch=$captureEpoch count=$count view=${PanelTiming.id(spectrum)}")
+                            }
+                            spectrum.submit(values, count)
+                        }
                     },
                     onReady = { captureReady(backend, it) },
                 ).also { visualizerCapture = it }
@@ -345,13 +390,20 @@ object PanelVisualizer {
                 policyCapture ?: AudioPolicyCapture(
                     context = context,
                     onLevels = { values, count ->
-                        if (requested && !closed && activeBackend == backend) spectrum.submit(values, count)
+                        if (requested && !closed && activeBackend == backend) {
+                            if (!firstFft) {
+                                firstFft = true
+                                PanelTiming.event("fft.first-delivered", "epoch=$captureEpoch count=$count view=${PanelTiming.id(spectrum)}")
+                            }
+                            spectrum.submit(values, count)
+                        }
                     },
                     onReady = { captureReady(backend, it) },
                 ).also { policyCapture = it }
             }
 
         private fun captureReady(backend: Int, ready: Boolean) {
+            PanelTiming.event("capture.ready", "epoch=$captureEpoch backend=$backend ready=$ready requested=$requested closed=$closed")
             if (closed || !requested || activeBackend != backend) return
             if (ready) spectrum.setRunning(true)
             else stop() // invalidate pending frames; retry only on a later host/media event
@@ -470,6 +522,7 @@ object PanelVisualizer {
         private fun stop() {
             spectrum.setRunning(false)
             if (requested) {
+                PanelTiming.event("capture.stop", "epoch=$captureEpoch view=${PanelTiming.id(spectrum)} gate=$lastGate")
                 requested = false
                 IslandVisualizer.setPanelActive(false)
                 playingToken = null
