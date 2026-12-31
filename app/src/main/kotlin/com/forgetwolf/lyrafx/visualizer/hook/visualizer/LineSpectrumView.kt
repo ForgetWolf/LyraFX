@@ -20,6 +20,7 @@ internal class LineSpectrumView(context: Context) : View(context) {
     private var lastFrame = 0L
     private var lastSample = 0L
     private var running = false
+    private var presentationVisible = true
 
     init {
         isClickable = false
@@ -49,14 +50,24 @@ internal class LineSpectrumView(context: Context) : View(context) {
         this.barCount = count
         this.barWidthPercent = width
         paint.isAntiAlias = width < 100
-        if (running) postInvalidateOnAnimation()
+        if (running && presentationVisible) postInvalidateOnAnimation()
     }
 
     fun submit(values: FloatArray, count: Int) {
         if (count != barCount) return
         values.copyInto(targets, endIndex = count)
         lastSample = SystemClock.uptimeMillis()
-        if (running) postInvalidateOnAnimation()
+        if (running && presentationVisible) postInvalidateOnAnimation()
+    }
+
+    /** Hide without stopping capture; incoming samples keep the next visible frame current. */
+    fun setPresentationVisible(value: Boolean) {
+        if (presentationVisible == value) return
+        presentationVisible = value
+        lastFrame = 0L
+        if (value && running) targets.copyInto(levels)
+        visibility = if (running && value) VISIBLE else GONE
+        if (running && value) postInvalidateOnAnimation()
     }
 
     fun setRunning(value: Boolean) {
@@ -66,14 +77,14 @@ internal class LineSpectrumView(context: Context) : View(context) {
         levels.fill(0f)
         lastFrame = 0L
         lastSample = 0L
-        visibility = if (value) VISIBLE else GONE
-        if (value) {
+        visibility = if (value && presentationVisible) VISIBLE else GONE
+        if (value && presentationVisible) {
             postInvalidateOnAnimation()
         }
     }
 
     override fun onDraw(canvas: Canvas) {
-        if (!running) return
+        if (!running || !presentationVisible) return
         val now = SystemClock.uptimeMillis()
         val elapsed = if (lastFrame == 0L) 16f else (now - lastFrame).coerceIn(1, 64).toFloat()
         lastFrame = now

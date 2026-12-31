@@ -31,11 +31,31 @@ class VisualizerGateTest {
         ).forEach { assertFalse(it.toString(), it.capture) }
     }
 
-    @Test fun passwordHidesBackgroundEvenWhenLockscreenAndNotificationRemainVisible() {
+    @Test fun passwordHidesBackgroundButKeepsCaptureAcrossLayerAndPasswordChanges() {
         val password = locked.copy(bouncer = true, notificationVisible = true, backgroundLayer = true)
-        assertFalse(password.capture)
-        assertTrue(password.copy(backgroundLayer = false).capture)
-        assertTrue(password.copy(bouncer = false).capture)
+        assertTrue(password.capture)
+        assertFalse(password.visible)
+        val foreground = password.copy(backgroundLayer = false)
+        assertTrue(foreground.capture)
+        assertTrue(foreground.visible)
+        val returned = password.copy(bouncer = false)
+        assertTrue(returned.capture)
+        assertTrue(returned.visible)
+    }
+
+    @Test fun hiddenPasswordStillStopsCaptureOutsideEligiblePlaybackAndScreenStates() {
+        val password = locked.copy(keyguard = false, bouncer = true, backgroundLayer = true)
+        assertTrue(password.capture)
+        assertFalse(password.visible)
+        listOf(
+            password.copy(enabled = false), password.copy(attached = false),
+            password.copy(awake = false), password.copy(dozing = true),
+            password.copy(blocked = true), password.copy(controlCenterVisible = true),
+            password.copy(playing = false), password.copy(bouncer = false),
+        ).forEach {
+            assertFalse(it.toString(), it.capture)
+            assertFalse(it.toString(), it.visible)
+        }
     }
 
     @Test fun foregroundPasswordStillRespectsCaptureSafetyConditions() {

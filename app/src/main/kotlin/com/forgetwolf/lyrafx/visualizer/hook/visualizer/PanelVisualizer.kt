@@ -285,6 +285,7 @@ object PanelVisualizer {
                 )
                 IslandVisualizer.setControlCenterVisible(gate.controlCenterVisible)
                 IslandVisualizer.setPanelBlocked(showing || (gate.notificationVisible && !gate.controlCenterVisible) || gate.dozing)
+                spectrum.setPresentationVisible(gate.visible)
                 if (!gate.capture) {
                     stop()
                     return
