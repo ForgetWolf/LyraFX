@@ -80,6 +80,7 @@ object PanelVisualizer {
         if (version == HyperOsVersion.HYPER4) {
             BouncerExitHook.install(module, loader)
             BouncerExitDiagnostics.install(module, loader)
+            ShadeEntryDiagnostics.install(module, loader)
         }
         if (installedHandle != null) {
             ready = true
@@ -94,6 +95,10 @@ object PanelVisualizer {
     }
 
     internal fun onBouncerExitRevoked(keyguard: Any) { binding?.revokeBouncerExit(keyguard) }
+
+    internal fun observeShadeEntry(source: Any, stage: String, extra: String = "") {
+        binding?.observeShadeEntry(source, stage, extra)
+    }
 
     /** Activate after host application context, configuration and media setup are ready. */
     fun activate() {
@@ -132,6 +137,8 @@ object PanelVisualizer {
         }
         fun setAodTransition(entering: Boolean) = session?.setAodTransition(entering)
         fun configurationChanged() = session?.configurationChanged()
+        fun observeShadeEntry(source: Any, stage: String, extra: String) =
+            session?.observeShadeEntry(source, stage, extra)
         fun acceptBouncerExit(keyguard: Any, source: Any, previous: Any?, token: Any?) =
             session?.acceptBouncerExit(keyguard, source, previous, token)
         fun revokeBouncerExit(keyguard: Any) = session?.revokeBouncerExit(keyguard)
@@ -174,6 +181,10 @@ object PanelVisualizer {
         private var colorTicket = 0
         private var coverColor: Int? = null
         private var receiverRegistered = false
+        private var shadeDiagnosticsFailed = false
+        private var shadeEntrySequence = 0
+        private var shadeEntryOpen = false
+        private val shadeEntryStages = mutableSetOf<String>()
         private var aodTransition = false
         private val bouncerExit = BouncerExitState()
         private lateinit var expand: Any
@@ -265,6 +276,9 @@ object PanelVisualizer {
                     "equals" -> instance === args?.getOrNull(0)
                     "toString" -> "LyraFX:$name"
                     else -> {
+                        if (method.name == "onVisibleChanged" && Looper.myLooper() == Looper.getMainLooper()) {
+                            observeShadeEntry(source, "visible-callback", "")
+                        }
                         val now = SystemClock.uptimeMillis()
                         val callbackKey = "${source.javaClass.name}:${method.name}"
                         val previous = callbackTimes[callbackKey]
@@ -291,6 +305,40 @@ object PanelVisualizer {
                 .getOrElse { source.javaClass.getMethod(remove, Any::class.java) }
             addMethod.invoke(source, proxy)
             removals += { removeMethod.invoke(source, proxy) }
+        }
+
+        fun observeShadeEntry(source: Any, stage: String, extra: String) {
+            if (shadeDiagnosticsFailed || Looper.myLooper() != Looper.getMainLooper()) return
+            try {
+                traceShadeEntry(source, stage, extra)
+            } catch (error: Exception) {
+                shadeDiagnosticsFailed = true
+                HookLog.error(TAG, "Shade entry diagnostics unavailable; preserving panel behavior", error)
+            } catch (error: LinkageError) {
+                shadeDiagnosticsFailed = true
+                HookLog.error(TAG, "Shade entry diagnostics linkage unavailable; preserving panel behavior", error)
+            }
+        }
+
+        private fun traceShadeEntry(source: Any, stage: String, extra: String) {
+            if (closed || !::expand.isInitialized || source !== expand) return
+            // Ignore subsequent per-frame height writes after the eligibility edge.
+            if (stage == "height-set" && "eligible" in shadeEntryStages) return
+            val visible = invoke(expand, "getVisible") as Boolean
+            val height = invoke(expand, "getExpandHeight") as Float
+            if (!shadeEntryOpen) {
+                if (stage != "show-request" && !visible && height <= 0f) return
+                shadeEntryOpen = true
+                shadeEntrySequence++
+                shadeEntryStages.clear()
+            }
+            fun record(name: String) {
+                if (shadeEntryStages.add(name)) {
+                    PanelTiming.event("shade.entry.$name", "entry=$shadeEntrySequence expand=${PanelTiming.id(expand)} view=${PanelTiming.id(spectrum)} visible=$visible height=$height $extra")
+                }
+            }
+            if (stage == "show-request" || (visible && stage != "height-set")) record(stage)
+            if (visible && height > 0f) record("eligible")
         }
 
         fun matchesDiagnosticKeyguard(source: Any) = ::keyguard.isInitialized && keyguard === source
@@ -346,6 +394,13 @@ object PanelVisualizer {
                 val panelVisible = invoke(expand, "getVisible") as Boolean
                 val appearance = invoke(expand, "getAppearance") as Boolean
                 val expandHeight = invoke(expand, "getExpandHeight") as Float
+                // This observes the gate evaluation; setter/callback timestamps are separate.
+                observeShadeEntry(expand, "gate-evaluation", "")
+                if (shadeEntryOpen && !panelVisible && expandHeight <= 0f) {
+                    PanelTiming.event("shade.entry.end", "entry=$shadeEntrySequence expand=${PanelTiming.id(expand)} view=${PanelTiming.id(spectrum)}")
+                    shadeEntryOpen = false
+                    shadeEntryStages.clear()
+                }
                 val wakeState = read(wakefulness, "mWakefulness") as Int
                 val hostDozing = invoke(status, "isDozing") as Boolean
                 val dozeAmount = invoke(status, "getDozeAmount") as Float
@@ -407,7 +462,7 @@ object PanelVisualizer {
                     capture.setBarCount(currentBarCount)
                     captureEpoch++
                     firstFft = false
-                    PanelTiming.event("capture.start", "epoch=$captureEpoch backend=$backend view=${PanelTiming.id(spectrum)}")
+                    PanelTiming.event("capture.start", "epoch=$captureEpoch entry=$shadeEntrySequence backend=$backend view=${PanelTiming.id(spectrum)}")
                     capture.start(uid)
                     val modeName = if (backend == CaptureBackend.AUDIO_POLICY.wire) "AudioPolicy uid=$uid" else "Visualizer(0)"
                     HookLog.info(TAG, "FFT requested for ${selectedController.packageName} ($modeName)")
