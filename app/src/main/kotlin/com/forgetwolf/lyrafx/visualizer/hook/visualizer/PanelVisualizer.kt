@@ -187,6 +187,7 @@ object PanelVisualizer {
         private val shadeEntryStages = mutableSetOf<String>()
         private var aodTransition = false
         private val bouncerExit = BouncerExitState()
+        private val wakePreparation = WakePreparationState()
         private lateinit var expand: Any
         private lateinit var status: Any
         private lateinit var keyguard: Any
@@ -207,6 +208,7 @@ object PanelVisualizer {
             override fun onReceive(context: Context, intent: Intent) {
                 if (intent.action == Intent.ACTION_SCREEN_OFF) {
                     bouncerExit.clear()
+                    wakePreparation.clear()
                     stop()
                 }
                 schedule()
@@ -276,8 +278,14 @@ object PanelVisualizer {
                     "equals" -> instance === args?.getOrNull(0)
                     "toString" -> "LyraFX:$name"
                     else -> {
-                        if (method.name == "onVisibleChanged" && Looper.myLooper() == Looper.getMainLooper()) {
-                            observeShadeEntry(source, "visible-callback", "")
+                        if (Looper.myLooper() == Looper.getMainLooper()) {
+                            if (method.name == "onVisibleChanged") observeShadeEntry(source, "visible-callback", "")
+                            if (method.name == "onExpansionChanged") {
+                                val progress = args?.getOrNull(0) as? Float
+                                if (progress != null && progress.isFinite() && progress > 0f && progress <= 1f) {
+                                    observeShadeEntry(source, "clock-first-positive", "progress=$progress")
+                                }
+                            }
                         }
                         val now = SystemClock.uptimeMillis()
                         val callbackKey = "${source.javaClass.name}:${method.name}"
@@ -289,10 +297,21 @@ object PanelVisualizer {
                         // Stop before scheduling when sleep begins, without waiting for a frame.
                         if (method.name == "onStartedGoingToSleep" && Looper.myLooper() == Looper.getMainLooper()) {
                             bouncerExit.clear()
+                            wakePreparation.clear()
                             stop()
                         }
                         if (method.name == "onStartedWakingUp") {
-                            main.post { if (!closed) { aodTransition = false; schedule() } }
+                            val prepare = Runnable {
+                                if (!closed) {
+                                    aodTransition = false
+                                    wakePreparation.begin()
+                                    PanelTiming.event("wake.prepare.begin", "view=${PanelTiming.id(spectrum)}")
+                                    // Prime the worker at this lifecycle edge rather than
+                                    // waiting for the remaining wake animation and refresh queue.
+                                    update()
+                                }
+                            }
+                            if (Looper.myLooper() == Looper.getMainLooper()) prepare.run() else main.post(prepare)
                         }
                         schedule()
                         null
@@ -324,6 +343,7 @@ object PanelVisualizer {
             if (closed || !::expand.isInitialized || source !== expand) return
             // Ignore subsequent per-frame height writes after the eligibility edge.
             if (stage == "height-set" && "eligible" in shadeEntryStages) return
+            if (stage == "clock-first-positive" && stage in shadeEntryStages) return
             val visible = invoke(expand, "getVisible") as Boolean
             val height = invoke(expand, "getExpandHeight") as Float
             if (!shadeEntryOpen) {
@@ -407,13 +427,26 @@ object PanelVisualizer {
                 val occluded = read(keyguard, "mOccluded") as Boolean
                 val goingAway = read(keyguard, "mKeyguardGoingAway") as Boolean
                 val fadingAway = read(keyguard, "mKeyguardFadingAway") as Boolean
+                val displayState = window.display?.state ?: Display.STATE_UNKNOWN
+                val displayReady = displayState == Display.STATE_ON && wakeState == 2
+                val dozing = aodTransition || hostDozing || dozeAmount > 0f
+                val locked = showing && state == 1
+                val wasPreparing = wakePreparation.active
+                val preparingWake = wakePreparation.eligible(
+                    wakeState, locked && controller != null && config.enabled &&
+                        !occluded && !goingAway && !fadingAway,
+                    displayReady, dozing,
+                )
+                if (wasPreparing && !wakePreparation.active) {
+                    PanelTiming.event("wake.prepare.end", "wake=$wakeState display=$displayState dozing=$dozing view=${PanelTiming.id(spectrum)}")
+                }
                 val gate = VisualizerGate(
                     enabled = config.enabled,
                     attached = window.isAttachedToWindow && window.isShown,
-                    awake = window.display?.state == Display.STATE_ON &&
-                        wakeState == 2,
-                    dozing = aodTransition || hostDozing || dozeAmount > 0f,
-                    keyguard = showing && state == 1,
+                    awake = displayReady,
+                    dozing = dozing,
+                    keyguard = locked,
+                    wakingPreparation = preparingWake,
                     blocked = occluded || goingAway || fadingAway,
                     // Prime capture during the initial drag; keep presentation tied to
                     // notification appearance. Collapse/cancellation ends at zero height.
@@ -427,7 +460,7 @@ object PanelVisualizer {
                     bouncerExiting = bouncerExiting(),
                 )
                 if (!gate.capture || !gate.bouncer) bouncerExit.clear()
-                val hostState = "panelVisible=$panelVisible appearance=$appearance height=${expandHeight.toInt()} state=$state showing=$showing wake=$wakeState aod=$aodTransition dozing=$hostDozing dozeAmount=$dozeAmount occluded=$occluded goingAway=$goingAway fadingAway=$fadingAway"
+                val hostState = "panelVisible=$panelVisible appearance=$appearance height=${expandHeight.toInt()} state=$state showing=$showing wake=$wakeState display=$displayState aod=$aodTransition dozing=$hostDozing dozeAmount=$dozeAmount occluded=$occluded goingAway=$goingAway fadingAway=$fadingAway"
                 val now = SystemClock.uptimeMillis()
                 if (gate != lastGate || (hostState != lastHostState && now - lastHostLog >= 100)) {
                     PanelTiming.event("gate", "$hostState gate=$gate capture=${gate.capture} visible=${gate.visible} requested=$requested epoch=$captureEpoch view=${PanelTiming.id(spectrum)}")
@@ -469,10 +502,12 @@ object PanelVisualizer {
                 }
                 updateColor(selectedController)
             } catch (error: Exception) {
+                wakePreparation.clear()
                 stop()
                 IslandVisualizer.setPanelBlocked(true)
                 HookLog.error(TAG, "HyperOS state unavailable; visualizer hidden", error)
             } catch (error: LinkageError) {
+                wakePreparation.clear()
                 stop()
                 IslandVisualizer.setPanelBlocked(true)
                 HookLog.error(TAG, "HyperOS state linkage unavailable; visualizer hidden", error)
@@ -653,6 +688,7 @@ object PanelVisualizer {
             aodTransition = entering
             if (entering) {
                 bouncerExit.clear()
+                wakePreparation.clear()
                 stop()
             }
             schedule()
@@ -661,6 +697,7 @@ object PanelVisualizer {
         fun close() {
             if (closed) return
             closed = true
+            wakePreparation.clear()
             bouncerExit.clear()
             stop()
             colorTicket++

@@ -117,4 +117,34 @@ class VisualizerGateTest {
         assertFalse(password.visible)
         assertTrue(password.copy(bouncerExiting = true).visible)
     }
+
+    @Test fun lockscreenWakePreparesWhileDisplayIsStillGated() {
+        val waking = locked.copy(awake = false, dozing = true, wakingPreparation = true)
+        assertTrue(waking.capture)
+        assertFalse(waking.visible)
+        val finishing = waking.copy(awake = true)
+        assertTrue(finishing.capture)
+        assertFalse(finishing.visible)
+        val ready = finishing.copy(dozing = false, wakingPreparation = false)
+        assertTrue(ready.capture)
+        assertTrue(ready.visible)
+        assertFalse(waking.copy(wakingPreparation = false).capture)
+        assertFalse(waking.copy(keyguard = false, notificationPreparing = true).capture)
+    }
+
+    @Test fun wakePreparationStillRespectsPlaybackAttachmentAndHostSafety() {
+        val waking = locked.copy(awake = false, dozing = true, wakingPreparation = true)
+        listOf(
+            waking.copy(enabled = false), waking.copy(attached = false),
+            waking.copy(blocked = true), waking.copy(controlCenterVisible = true),
+            waking.copy(playing = false),
+        ).forEach {
+            assertFalse(it.toString(), it.capture)
+            assertFalse(it.toString(), it.visible)
+        }
+        val password = waking.copy(bouncer = true, backgroundLayer = true)
+        assertTrue(password.capture)
+        assertFalse(password.visible)
+        assertFalse(password.copy(awake = true, dozing = false).visible)
+    }
 }
