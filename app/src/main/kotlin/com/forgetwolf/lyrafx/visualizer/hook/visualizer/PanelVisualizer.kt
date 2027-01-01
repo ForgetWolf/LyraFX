@@ -360,6 +360,9 @@ object PanelVisualizer {
                     dozing = aodTransition || hostDozing || dozeAmount > 0f,
                     keyguard = showing && state == 1,
                     blocked = occluded || goingAway || fadingAway,
+                    // Prime capture during the initial drag; keep presentation tied to
+                    // notification appearance. Collapse/cancellation ends at zero height.
+                    notificationPreparing = panelVisible && expandHeight > 0f,
                     notificationVisible = panelVisible && appearance && expandHeight > 0f,
                     controlCenterVisible = invoke(controlCenter, "getExpanded") as Boolean ||
                         invoke(shade, "getSwitching") as Boolean,

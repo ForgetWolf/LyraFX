@@ -85,4 +85,36 @@ class VisualizerGateTest {
             assertFalse(it.toString(), it.visible)
         }
     }
+
+    @Test fun initialNotificationDragCapturesBeforePresentationAndKeepsTheSessionOnReveal() {
+        val preparing = locked.copy(keyguard = false, notificationPreparing = true)
+        assertTrue(preparing.capture)
+        assertFalse(preparing.visible)
+        val revealed = preparing.copy(notificationVisible = true)
+        assertTrue(revealed.capture)
+        assertTrue(revealed.visible)
+        // Collapsing past the appearance threshold hides but keeps capture until closed.
+        assertTrue(revealed.copy(notificationVisible = false).capture)
+        assertFalse(revealed.copy(notificationVisible = false).visible)
+        val closed = preparing.copy(notificationPreparing = false)
+        assertFalse(closed.capture)
+        assertFalse(closed.visible)
+    }
+
+    @Test fun notificationPreparationNeverOverridesCaptureSafetyOrPasswordVisibility() {
+        val preparing = locked.copy(keyguard = false, notificationPreparing = true)
+        listOf(
+            preparing.copy(enabled = false), preparing.copy(attached = false),
+            preparing.copy(awake = false), preparing.copy(dozing = true),
+            preparing.copy(blocked = true), preparing.copy(controlCenterVisible = true),
+            preparing.copy(playing = false),
+        ).forEach {
+            assertFalse(it.toString(), it.capture)
+            assertFalse(it.toString(), it.visible)
+        }
+        val password = preparing.copy(bouncer = true, backgroundLayer = true)
+        assertTrue(password.capture)
+        assertFalse(password.visible)
+        assertTrue(password.copy(bouncerExiting = true).visible)
+    }
 }

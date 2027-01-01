@@ -14,11 +14,13 @@ internal data class VisualizerGate(
     val bouncer: Boolean = false,
     val backgroundLayer: Boolean = false,
     val bouncerExiting: Boolean = false,
+    val notificationPreparing: Boolean = false,
 ) {
     val capture: Boolean
         get() = enabled && attached && awake && !dozing && !blocked &&
-            !controlCenterVisible && (keyguard || bouncer || notificationVisible) && playing
+            !controlCenterVisible && (keyguard || bouncer || notificationVisible || notificationPreparing) && playing
 
     val visible: Boolean
-        get() = capture && !(bouncer && backgroundLayer && !bouncerExiting)
+        get() = capture && (keyguard || bouncer || notificationVisible) &&
+            !(bouncer && backgroundLayer && !bouncerExiting)
 }
