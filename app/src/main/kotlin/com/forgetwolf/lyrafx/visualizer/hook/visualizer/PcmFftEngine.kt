@@ -19,6 +19,9 @@ internal class PcmFftEngine(
 
     private val ringPcm = FloatArray(FFT_SIZE)
     private var writePos = 0
+    /** Diagnostic state of the most recently processed, DC-removed PCM window. */
+    var lastWindowNonSilent = false
+        private set
 
     private val hann = FloatArray(FFT_SIZE) { i ->
         (0.5 - 0.5 * cos(2.0 * PI * i / FFT_SIZE)).toFloat()
@@ -46,6 +49,7 @@ internal class PcmFftEngine(
     fun reset() {
         ringPcm.fill(0f)
         writePos = 0
+        lastWindowNonSilent = false
     }
 
     fun process(pcm: ShortArray, samplesRead: Int, output: FloatArray, barCount: Int) {
@@ -73,6 +77,7 @@ internal class PcmFftEngine(
             idx = (idx + 1) and mask
         }
 
+        lastWindowNonSilent = maxAbs >= SILENCE_THRESHOLD
         if (maxAbs < SILENCE_THRESHOLD) {
             output.fill(0f, 0, barCount)
             return

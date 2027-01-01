@@ -26,6 +26,7 @@ internal class AudioPolicyCapture(
     private val context: Context,
     private val onLevels: (FloatArray, Int) -> Unit,
     private val onReady: (Boolean) -> Unit,
+    private val onDiagnosticFrame: ((ticket: Int, readIndex: Int) -> Unit)? = null,
 ) : SpectrumCapture {
 
     private val main = Handler(Looper.getMainLooper())
@@ -43,6 +44,7 @@ internal class AudioPolicyCapture(
     private var pending = false
     private var tracedDeliveryTicket = -1
     private var pendingGeneration = 0
+    private var pendingReadIndex = 0
     private var pendingCount = SpectrumLimits.DEFAULT_BAR_COUNT
     @Volatile private var barCount = SpectrumLimits.DEFAULT_BAR_COUNT
     @Volatile private var activeSession: Session? = null
@@ -51,17 +53,20 @@ internal class AudioPolicyCapture(
     private val deliver = Runnable {
         val ticket: Int
         val count: Int
+        val readIndex: Int
         synchronized(lock) {
             count = pendingCount
             latest.copyInto(delivery, endIndex = count)
             ticket = pendingGeneration
+            readIndex = pendingReadIndex
             pending = false
         }
         if (!closed && generation.get() == ticket) {
             if (tracedDeliveryTicket != ticket) {
                 tracedDeliveryTicket = ticket
-                PanelTiming.event("policy.first-main-delivery", "capture=${PanelTiming.id(this)} ticket=$ticket count=$count")
+                PanelTiming.event("policy.first-main-delivery", "capture=${PanelTiming.id(this)} ticket=$ticket packet=$readIndex count=$count")
             }
+            onDiagnosticFrame?.invoke(ticket, readIndex)
             onLevels(delivery, count)
         }
     }
@@ -227,24 +232,37 @@ internal class AudioPolicyCapture(
 
                 var tracedPcm = false
                 var tracedFft = false
+                var tracedNonSilent = false
+                var tracedNonZero = false
+                var readIndex = 0
                 while (!cancelled.get() && generation.get() == ticket) {
                     val read = sink.read(readBuf, 0, readBuf.size, AudioRecord.READ_BLOCKING)
                     if (cancelled.get() || generation.get() != ticket) break
                     check(read > 0) { "AudioRecord.read returned $read" }
+                    readIndex++
                     if (!tracedPcm) {
                         tracedPcm = true
-                        PanelTiming.event("policy.first-pcm", "capture=${PanelTiming.id(this@AudioPolicyCapture)} ticket=$ticket samples=$read")
+                        PanelTiming.event("policy.first-pcm", "capture=${PanelTiming.id(this@AudioPolicyCapture)} ticket=$ticket packet=$readIndex samples=$read")
                     }
                     val count = barCount
                     fft.process(readBuf, read, levels, count)
                     if (!tracedFft) {
                         tracedFft = true
-                        PanelTiming.event("policy.first-process-returned", "capture=${PanelTiming.id(this@AudioPolicyCapture)} ticket=$ticket count=$count")
+                        PanelTiming.event("policy.first-process-returned", "capture=${PanelTiming.id(this@AudioPolicyCapture)} ticket=$ticket packet=$readIndex count=$count")
+                    }
+                    if (!tracedNonSilent && fft.lastWindowNonSilent) {
+                        tracedNonSilent = true
+                        PanelTiming.event("policy.first-nonsilent-window", "capture=${PanelTiming.id(this@AudioPolicyCapture)} ticket=$ticket packet=$readIndex")
+                    }
+                    if (!tracedNonZero && (0 until count).any { levels[it] > 0f }) {
+                        tracedNonZero = true
+                        PanelTiming.event("policy.first-nonzero-fft", "capture=${PanelTiming.id(this@AudioPolicyCapture)} ticket=$ticket packet=$readIndex")
                     }
                     synchronized(lock) {
                         if (generation.get() != ticket) return
                         levels.copyInto(latest, endIndex = count)
                         pendingCount = count
+                        pendingReadIndex = readIndex
                         pendingGeneration = ticket
                         if (!pending) {
                             pending = true

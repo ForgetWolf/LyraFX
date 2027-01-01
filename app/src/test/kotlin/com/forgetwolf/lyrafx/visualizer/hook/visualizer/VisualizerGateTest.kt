@@ -68,4 +68,21 @@ class VisualizerGateTest {
             password.copy(playing = false),
         ).forEach { assertFalse(it.toString(), it.capture) }
     }
+    @Test fun acceptedBouncerExitRestoresOnlyPresentationAndNeverOverridesSafety() {
+        val password = locked.copy(bouncer = true, backgroundLayer = true)
+        val exiting = password.copy(bouncerExiting = true)
+        assertTrue(exiting.capture)
+        assertTrue(exiting.visible)
+        assertFalse(password.visible)
+        assertTrue(exiting.copy(backgroundLayer = false).visible)
+        listOf(
+            exiting.copy(enabled = false), exiting.copy(attached = false),
+            exiting.copy(awake = false), exiting.copy(dozing = true),
+            exiting.copy(blocked = true), exiting.copy(controlCenterVisible = true),
+            exiting.copy(playing = false),
+        ).forEach {
+            assertFalse(it.toString(), it.capture)
+            assertFalse(it.toString(), it.visible)
+        }
+    }
 }

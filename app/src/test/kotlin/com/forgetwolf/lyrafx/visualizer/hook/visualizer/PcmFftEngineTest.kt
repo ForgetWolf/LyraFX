@@ -2,6 +2,7 @@ package com.forgetwolf.lyrafx.visualizer.hook.visualizer
 
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Test
 import kotlin.math.PI
 import kotlin.math.sin
@@ -13,6 +14,7 @@ class PcmFftEngineTest {
         val out = FloatArray(96) { 1f }
         engine.process(pcm, pcm.size, out, 32)
         assertArrayEquals(FloatArray(32), out.copyOf(32), 0f)
+        assertFalse(engine.lastWindowNonSilent)
     }
 
     @Test fun sineWavesActivateExpectedFrequencyOrder() {
@@ -52,6 +54,7 @@ class PcmFftEngineTest {
         val output = FloatArray(32) { 1f }
         engine.process(pcm, pcm.size, output, output.size)
         assertArrayEquals(FloatArray(32), output, 0f)
+        assertFalse(engine.lastWindowNonSilent)
     }
 
     @Test fun dcOffsetDoesNotChangeToneSpectrum() {
@@ -74,7 +77,9 @@ class PcmFftEngineTest {
         val output = FloatArray(32)
         engine.process(pcm, pcm.size, output, 32)
         assertTrue(output.any { it > 0.2f })
+        assertTrue(engine.lastWindowNonSilent)
         engine.reset()
+        assertFalse(engine.lastWindowNonSilent)
         engine.process(ShortArray(0), 0, output, 32)
         assertArrayEquals(FloatArray(32), output, 0f)
     }

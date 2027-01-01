@@ -24,6 +24,24 @@ internal class LineSpectrumView(context: Context) : View(context) {
     private var traceFirstDraw = false
     private var traceFirstSampleDraw = false
     private var traceFirstPixelDraw = false
+    private var traceFirstPixelTarget = false
+    private var diagnosticTicket = -1
+    private var diagnosticPacket = 0
+
+    fun setDiagnosticFrame(ticket: Int, readIndex: Int) {
+        if (diagnosticTicket != ticket) traceFirstPixelTarget = true
+        diagnosticTicket = ticket
+        diagnosticPacket = readIndex
+    }
+
+    private fun tracePixelTarget() {
+        if (!traceFirstPixelTarget || height <= 0) return
+        val maxHeight = height * (heightPercent / 100f)
+        if ((0 until barCount).any { targets[it] * maxHeight >= 1f }) {
+            traceFirstPixelTarget = false
+            PanelTiming.event("view.first-pixel-height-target", "view=${PanelTiming.id(this)} ticket=$diagnosticTicket packet=$diagnosticPacket")
+        }
+    }
 
     init {
         isClickable = false
@@ -60,6 +78,7 @@ internal class LineSpectrumView(context: Context) : View(context) {
         if (count != barCount) return
         values.copyInto(targets, endIndex = count)
         lastSample = SystemClock.uptimeMillis()
+        tracePixelTarget()
         if (running && presentationVisible) postInvalidateOnAnimation()
     }
 
@@ -114,6 +133,7 @@ internal class LineSpectrumView(context: Context) : View(context) {
             traceFirstSampleDraw = false
             PanelTiming.event("view.first-sample-draw", "view=${PanelTiming.id(this)} sampleAge=${now - lastSample}")
         }
+        tracePixelTarget()
         paint.strokeWidth = barWidth
         var moving = false
         var pixelHeightBar = false
@@ -133,7 +153,7 @@ internal class LineSpectrumView(context: Context) : View(context) {
         }
         if (traceFirstPixelDraw && pixelHeightBar) {
             traceFirstPixelDraw = false
-            PanelTiming.event("view.first-pixel-height-draw", "view=${PanelTiming.id(this)} sampleAge=${now - lastSample}")
+            PanelTiming.event("view.first-pixel-height-draw", "view=${PanelTiming.id(this)} ticket=$diagnosticTicket packet=$diagnosticPacket sampleAge=${now - lastSample}")
         }
         canvas.drawLines(lines, 0, barCount * 4, paint)
         // New samples restart drawing; silence does not keep a permanent frame loop alive.

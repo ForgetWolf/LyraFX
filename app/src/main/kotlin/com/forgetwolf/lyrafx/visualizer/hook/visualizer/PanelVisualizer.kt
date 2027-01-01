@@ -77,7 +77,10 @@ object PanelVisualizer {
                 else main.post { binding?.setAodTransition(entering) }
             }
         }
-        if (version == HyperOsVersion.HYPER4) BouncerExitDiagnostics.install(module, loader)
+        if (version == HyperOsVersion.HYPER4) {
+            BouncerExitHook.install(module, loader)
+            BouncerExitDiagnostics.install(module, loader)
+        }
         if (installedHandle != null) {
             ready = true
             HookLog.info(TAG, "HyperOS panel visualizer adapter installed")
@@ -85,6 +88,12 @@ object PanelVisualizer {
     }
 
     internal fun matchesDiagnosticKeyguard(source: Any): Boolean = binding?.matchesDiagnosticKeyguard(source) == true
+
+    internal fun onBouncerExitAccepted(keyguard: Any, source: Any, previous: Any?, token: Any?) {
+        binding?.acceptBouncerExit(keyguard, source, previous, token)
+    }
+
+    internal fun onBouncerExitRevoked(keyguard: Any) { binding?.revokeBouncerExit(keyguard) }
 
     /** Activate after host application context, configuration and media setup are ready. */
     fun activate() {
@@ -123,6 +132,9 @@ object PanelVisualizer {
         }
         fun setAodTransition(entering: Boolean) = session?.setAodTransition(entering)
         fun configurationChanged() = session?.configurationChanged()
+        fun acceptBouncerExit(keyguard: Any, source: Any, previous: Any?, token: Any?) =
+            session?.acceptBouncerExit(keyguard, source, previous, token)
+        fun revokeBouncerExit(keyguard: Any) = session?.revokeBouncerExit(keyguard)
         fun matchesDiagnosticKeyguard(source: Any) = session?.matchesDiagnosticKeyguard(source) == true
     }
 
@@ -163,6 +175,7 @@ object PanelVisualizer {
         private var coverColor: Int? = null
         private var receiverRegistered = false
         private var aodTransition = false
+        private val bouncerExit = BouncerExitState()
         private lateinit var expand: Any
         private lateinit var status: Any
         private lateinit var keyguard: Any
@@ -181,7 +194,10 @@ object PanelVisualizer {
         }
         private val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
-                if (intent.action == Intent.ACTION_SCREEN_OFF) stop()
+                if (intent.action == Intent.ACTION_SCREEN_OFF) {
+                    bouncerExit.clear()
+                    stop()
+                }
                 schedule()
             }
         }
@@ -257,7 +273,10 @@ object PanelVisualizer {
                             PanelTiming.event("host.callback", "source=${source.javaClass.simpleName} method=${method.name}")
                         }
                         // Stop before scheduling when sleep begins, without waiting for a frame.
-                        if (method.name == "onStartedGoingToSleep" && Looper.myLooper() == Looper.getMainLooper()) stop()
+                        if (method.name == "onStartedGoingToSleep" && Looper.myLooper() == Looper.getMainLooper()) {
+                            bouncerExit.clear()
+                            stop()
+                        }
                         if (method.name == "onStartedWakingUp") {
                             main.post { if (!closed) { aodTransition = false; schedule() } }
                         }
@@ -275,6 +294,37 @@ object PanelVisualizer {
         }
 
         fun matchesDiagnosticKeyguard(source: Any) = ::keyguard.isInitialized && keyguard === source
+
+        fun acceptBouncerExit(sourceKeyguard: Any, source: Any, previous: Any?, token: Any?) {
+            if (closed || !matchesDiagnosticKeyguard(sourceKeyguard)) return
+            if (bouncerExit.accept(source, previous, token)) {
+                PanelTiming.event("bouncer.exit-accepted", "token=${token?.let { PanelTiming.id(it) }}")
+                update()
+            }
+        }
+
+        fun revokeBouncerExit(sourceKeyguard: Any) {
+            if (closed || !matchesDiagnosticKeyguard(sourceKeyguard)) return
+            bouncerExit.clear()
+            schedule()
+        }
+
+        private fun bouncerExiting(): Boolean {
+            val source = bouncerExit.source ?: return false
+            return try {
+                val repository = read(source, "repository")
+                val token = access.callNullable(read(repository, "primaryBouncerStartingBackAnimation"), "getValue")
+                bouncerExit.isActive(source, token).also { if (!it) bouncerExit.clear() }
+            } catch (error: Exception) {
+                bouncerExit.clear()
+                HookLog.error(TAG, "Bouncer exit token unavailable; preserving password visibility gate", error)
+                false
+            } catch (error: LinkageError) {
+                bouncerExit.clear()
+                HookLog.error(TAG, "Bouncer exit linkage unavailable; preserving password visibility gate", error)
+                false
+            }
+        }
 
         fun configurationChanged() {
             if (!config.enabled) stop()
@@ -316,7 +366,9 @@ object PanelVisualizer {
                     playing = controller != null,
                     bouncer = read(keyguard, "mPrimaryBouncerShowing") as Boolean,
                     backgroundLayer = config.layer == DisplayLayer.BACKGROUND,
+                    bouncerExiting = bouncerExiting(),
                 )
+                if (!gate.capture || !gate.bouncer) bouncerExit.clear()
                 val hostState = "panelVisible=$panelVisible appearance=$appearance height=${expandHeight.toInt()} state=$state showing=$showing wake=$wakeState aod=$aodTransition dozing=$hostDozing dozeAmount=$dozeAmount occluded=$occluded goingAway=$goingAway fadingAway=$fadingAway"
                 val now = SystemClock.uptimeMillis()
                 if (gate != lastGate || (hostState != lastHostState && now - lastHostLog >= 100)) {
@@ -395,6 +447,7 @@ object PanelVisualizer {
             } else {
                 policyCapture ?: AudioPolicyCapture(
                     context = context,
+                    onDiagnosticFrame = { ticket, readIndex -> spectrum.setDiagnosticFrame(ticket, readIndex) },
                     onLevels = { values, count ->
                         if (requested && !closed && activeBackend == backend) {
                             if (!firstFft) {
@@ -540,13 +593,17 @@ object PanelVisualizer {
 
         fun setAodTransition(entering: Boolean) {
             aodTransition = entering
-            if (entering) stop()
+            if (entering) {
+                bouncerExit.clear()
+                stop()
+            }
             schedule()
         }
 
         fun close() {
             if (closed) return
             closed = true
+            bouncerExit.clear()
             stop()
             colorTicket++
             main.removeCallbacks(refresh)
