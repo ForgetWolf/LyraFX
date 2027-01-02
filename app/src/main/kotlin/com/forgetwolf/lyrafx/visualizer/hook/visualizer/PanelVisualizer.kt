@@ -212,10 +212,13 @@ object PanelVisualizer {
         private val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
                 if (intent.action == Intent.ACTION_SCREEN_OFF) {
-                    traceTransition("screen.broadcast", "action=screen-off")
-                    bouncerExit.clear()
-                    wakePreparation.clear()
-                    stop("screen-off")
+                    val obsolete = isObsoleteScreenOff()
+                    traceTransition("screen.broadcast", "action=screen-off ignored=$obsolete")
+                    if (!obsolete) {
+                        bouncerExit.clear()
+                        wakePreparation.clear()
+                        stop("screen-off")
+                    }
                 } else if (intent.action == Intent.ACTION_SCREEN_ON) {
                     traceTransition("screen.broadcast", "action=screen-on")
                 }
@@ -690,6 +693,18 @@ object PanelVisualizer {
                 ColorMode.MONET.wire -> monetColor()
                 else -> coverColor ?: monetColor()
             })
+        }
+
+        private fun isObsoleteScreenOff(): Boolean = try {
+            val wake = read(wakefulness, "mWakefulness") as? Int
+            val interactive = context.getSystemService(PowerManager::class.java)?.isInteractive
+            // Display can still be DOZE/OFF during an already interactive wake.
+            // Require both current sources to agree; diagnostic sequence/age is not authority.
+            ScreenOffPolicy.shouldIgnore(wake, interactive)
+        } catch (_: Exception) {
+            false
+        } catch (_: LinkageError) {
+            false
         }
 
         private fun observeLifecycle(event: String, receivedAt: Long) {
