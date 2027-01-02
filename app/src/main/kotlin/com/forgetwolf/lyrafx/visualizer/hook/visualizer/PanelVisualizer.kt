@@ -10,6 +10,7 @@ import android.media.session.PlaybackState
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.view.Display
 import android.view.View
@@ -186,6 +187,10 @@ object PanelVisualizer {
         private var shadeEntryOpen = false
         private val shadeEntryStages = mutableSetOf<String>()
         private var aodTransition = false
+        // Diagnostic sequence only; never used to accept/reject host events.
+        private var lifecycleSequence = 0
+        private var lastLifecycleEvent = "unobserved"
+        private var lastLifecycleAt = 0L
         private val bouncerExit = BouncerExitState()
         private val wakePreparation = WakePreparationState()
         private lateinit var expand: Any
@@ -207,9 +212,12 @@ object PanelVisualizer {
         private val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
                 if (intent.action == Intent.ACTION_SCREEN_OFF) {
+                    traceTransition("screen.broadcast", "action=screen-off")
                     bouncerExit.clear()
                     wakePreparation.clear()
-                    stop()
+                    stop("screen-off")
+                } else if (intent.action == Intent.ACTION_SCREEN_ON) {
+                    traceTransition("screen.broadcast", "action=screen-on")
                 }
                 schedule()
             }
@@ -278,6 +286,16 @@ object PanelVisualizer {
                     "equals" -> instance === args?.getOrNull(0)
                     "toString" -> "LyraFX:$name"
                     else -> {
+                        if (source === wakefulness && when (method.name) {
+                                "onStartedGoingToSleep", "onFinishedGoingToSleep",
+                                "onStartedWakingUp", "onFinishedWakingUp" -> true
+                                else -> false
+                            }) {
+                            val event = method.name
+                            val receivedAt = SystemClock.uptimeMillis()
+                            val observe = Runnable { observeLifecycle(event, receivedAt) }
+                            if (Looper.myLooper() == Looper.getMainLooper()) observe.run() else main.post(observe)
+                        }
                         if (Looper.myLooper() == Looper.getMainLooper()) {
                             if (method.name == "onVisibleChanged") observeShadeEntry(source, "visible-callback", "")
                             if (method.name == "onExpansionChanged") {
@@ -298,7 +316,7 @@ object PanelVisualizer {
                         if (method.name == "onStartedGoingToSleep" && Looper.myLooper() == Looper.getMainLooper()) {
                             bouncerExit.clear()
                             wakePreparation.clear()
-                            stop()
+                            stop("sleep-start")
                         }
                         if (method.name == "onStartedWakingUp") {
                             val prepare = Runnable {
@@ -395,7 +413,7 @@ object PanelVisualizer {
         }
 
         fun configurationChanged() {
-            if (!config.enabled) stop()
+            if (!config.enabled) stop("config-disabled")
             schedule()
         }
 
@@ -473,19 +491,21 @@ object PanelVisualizer {
                 IslandVisualizer.setPanelBlocked(showing || (gate.notificationVisible && !gate.controlCenterVisible) || gate.dozing)
                 spectrum.setPresentationVisible(gate.visible)
                 if (!gate.capture) {
-                    stop()
+                    stop("gate-denied")
                     return
                 }
                 updateConfig()
                 val selectedController = controller!!
                 val backend = config.backend.wire
                 val uid = resolveUid(selectedController.packageName)
-                if (!requested ||
-                    playingToken != selectedController.sessionToken ||
-                    activeBackend != backend ||
-                    activeUid != uid
-                ) {
-                    stop()
+                val tokenChanged = playingToken != selectedController.sessionToken
+                val backendChanged = activeBackend != backend
+                val uidChanged = activeUid != uid
+                if (!requested || tokenChanged || backendChanged || uidChanged) {
+                    if (requested) {
+                        traceTransition("capture.reconfigure", "tokenChanged=$tokenChanged backendChanged=$backendChanged uidChanged=$uidChanged")
+                    }
+                    stop("session-reconfigure")
                     IslandVisualizer.setPanelActive(true)
                     requested = true
                     playingToken = selectedController.sessionToken
@@ -504,12 +524,12 @@ object PanelVisualizer {
                 updateColor(selectedController)
             } catch (error: Exception) {
                 wakePreparation.clear()
-                stop()
+                stop("host-state-exception", "error=${error.javaClass.simpleName}")
                 IslandVisualizer.setPanelBlocked(true)
                 HookLog.error(TAG, "HyperOS state unavailable; visualizer hidden", error)
             } catch (error: LinkageError) {
                 wakePreparation.clear()
-                stop()
+                stop("host-state-linkage", "error=${error.javaClass.simpleName}")
                 IslandVisualizer.setPanelBlocked(true)
                 HookLog.error(TAG, "HyperOS state linkage unavailable; visualizer hidden", error)
             }
@@ -559,7 +579,7 @@ object PanelVisualizer {
             PanelTiming.event("capture.ready", "epoch=$captureEpoch backend=$backend ready=$ready requested=$requested closed=$closed")
             if (closed || !requested || activeBackend != backend) return
             if (ready) spectrum.setRunning(true)
-            else stop() // invalidate pending frames; retry only on a later host/media event
+            else stop("capture-not-ready") // invalidate pending frames; retry only on a later host/media event
         }
 
         private fun resolveUid(packageName: String?): Int {
@@ -672,10 +692,47 @@ object PanelVisualizer {
             })
         }
 
-        private fun stop() {
+        private fun observeLifecycle(event: String, receivedAt: Long) {
+            if (closed) return
+            if (event == "onStartedGoingToSleep" || event == "onStartedWakingUp") lifecycleSequence++
+            lastLifecycleEvent = event
+            lastLifecycleAt = receivedAt
+            traceTransition("screen.lifecycle", "event=$event dispatchMs=${SystemClock.uptimeMillis() - receivedAt}")
+        }
+
+        private fun diagnosticValue(readValue: () -> Any?): String = try {
+            readValue()?.toString() ?: "unavailable"
+        } catch (_: Exception) {
+            "unavailable"
+        } catch (_: LinkageError) {
+            "unavailable"
+        }
+
+        /** Edge-only snapshots: never turn a failed diagnostic read into a host state change. */
+        private fun traceTransition(stage: String, detail: String = "") {
+            try {
+                val wake = diagnosticValue { read(wakefulness, "mWakefulness") }
+                val interactive = diagnosticValue { context.getSystemService(PowerManager::class.java)?.isInteractive }
+                val display = diagnosticValue { window.display?.state }
+                val displayId = diagnosticValue { window.display?.displayId }
+                val dozing = diagnosticValue { invoke(status, "isDozing") }
+                val amount = diagnosticValue { invoke(status, "getDozeAmount") }
+                val attached = diagnosticValue { window.isAttachedToWindow }
+                val shown = diagnosticValue { window.isShown }
+                val age = if (lastLifecycleAt == 0L) -1L else SystemClock.uptimeMillis() - lastLifecycleAt
+                PanelTiming.event(stage, "$detail epoch=$captureEpoch requested=$requested closed=$closed lifecycleSeq=$lifecycleSequence lastLifecycle=$lastLifecycleEvent lifecycleAgeMs=$age wake=$wake pmInteractive=$interactive display=$display displayId=$displayId hostDozing=$dozing dozeAmount=$amount aod=$aodTransition preparingWake=${wakePreparation.active} attached=$attached shown=$shown view=${PanelTiming.id(spectrum)}")
+            } catch (_: Exception) {
+                // Diagnostics do not own capture or presentation decisions.
+            } catch (_: LinkageError) {
+                // A missing diagnostic getter must not affect a working host adapter.
+            }
+        }
+
+        private fun stop(reason: String, detail: String = "") {
             spectrum.setRunning(false)
             if (requested) {
-                PanelTiming.event("capture.stop", "epoch=$captureEpoch view=${PanelTiming.id(spectrum)} gate=$lastGate")
+                traceTransition("capture.stop-context", "reason=$reason $detail")
+                PanelTiming.event("capture.stop", "epoch=$captureEpoch reason=$reason view=${PanelTiming.id(spectrum)} gate=$lastGate")
                 requested = false
                 IslandVisualizer.setPanelActive(false)
                 playingToken = null
@@ -686,11 +743,12 @@ object PanelVisualizer {
         }
 
         fun setAodTransition(entering: Boolean) {
+            traceTransition("aod.transition", "entering=$entering previous=$aodTransition")
             aodTransition = entering
             if (entering) {
                 bouncerExit.clear()
                 wakePreparation.clear()
-                stop()
+                stop("aod-enter")
             }
             schedule()
         }
@@ -700,7 +758,7 @@ object PanelVisualizer {
             closed = true
             wakePreparation.clear()
             bouncerExit.clear()
-            stop()
+            stop("session-close")
             colorTicket++
             main.removeCallbacks(refresh)
             removals.asReversed().forEach { runCatching { it() } }
