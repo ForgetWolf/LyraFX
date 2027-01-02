@@ -448,10 +448,11 @@ object PanelVisualizer {
                     keyguard = locked,
                     wakingPreparation = preparingWake,
                     blocked = occluded || goingAway || fadingAway,
-                    // Prime capture during the initial drag; keep presentation tied to
-                    // notification appearance. Collapse/cancellation ends at zero height.
+                    // The header clock already expands during the initial positive drag,
+                    // before appearance starts the notification cards. Reveal here too;
+                    // collapse/cancellation still ends at zero height.
                     notificationPreparing = panelVisible && expandHeight > 0f,
-                    notificationVisible = panelVisible && appearance && expandHeight > 0f,
+                    notificationVisible = panelVisible && expandHeight > 0f,
                     controlCenterVisible = invoke(controlCenter, "getExpanded") as Boolean ||
                         invoke(shade, "getSwitching") as Boolean,
                     playing = controller != null,

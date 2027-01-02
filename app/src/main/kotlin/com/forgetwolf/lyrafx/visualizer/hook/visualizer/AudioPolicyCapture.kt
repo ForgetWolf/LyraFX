@@ -9,6 +9,7 @@ import android.media.AudioRecord
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
+import android.os.SystemClock
 import com.forgetwolf.lyrafx.visualizer.hook.visualizer.SpectrumLimits
 import com.forgetwolf.lyrafx.visualizer.hook.engine.AudioPolicyPrivilegeHooker
 import com.forgetwolf.lyrafx.visualizer.hook.engine.HookLog
@@ -110,6 +111,7 @@ internal class AudioPolicyCapture(
         private val uid: Int,
         private val ticket: Int,
     ) : Runnable {
+        private val queuedAt = SystemClock.uptimeMillis()
         private val cancelled = AtomicBoolean(false)
         private val recordLock = Any()
         private var record: AudioRecord? = null
@@ -126,6 +128,7 @@ internal class AudioPolicyCapture(
 
         override fun run() {
             if (cancelled.get()) return
+            trace("worker-enter", "queueMs=${SystemClock.uptimeMillis() - queuedAt}")
             var started = false
             try {
                 Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
@@ -201,12 +204,15 @@ internal class AudioPolicyCapture(
                 policy = policyBuilderClass.getMethod("build").invoke(policyBuilder)
 
                 if (cancelled.get()) return
+                trace("register-begin", "privileged=$privileged")
                 val result = AudioManager::class.java.getMethod("registerAudioPolicy", pClass).invoke(manager, policy) as Int
                 check(result == 0) { "registerAudioPolicy returned $result" }
                 registered = true
+                trace("register-end")
 
                 val sink = pClass.getMethod("createAudioRecordSink", mixClass).invoke(policy, mix) as AudioRecord?
                     ?: error("createAudioRecordSink returned null")
+                trace("sink-created")
 
                 val startedOk = synchronized(recordLock) {
                     if (cancelled.get()) {
@@ -215,8 +221,19 @@ internal class AudioPolicyCapture(
                     } else {
                         record = sink
                         check(sink.state == AudioRecord.STATE_INITIALIZED) { "AudioRecord not initialized" }
+                        // Diagnostic getters must never fail an otherwise working capture session.
+                        runCatching {
+                            val rate = sink.sampleRate
+                            val frames = sink.bufferSizeInFrames
+                            val minBytes = AudioRecord.getMinBufferSize(rate, sink.channelConfiguration, sink.audioFormat)
+                            // This ROM's AudioPolicy queries the stereo minimum even for a mono mix.
+                            val policyMinBytes = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_STEREO, sink.audioFormat)
+                            trace("buffer-config", "rate=$rate channels=${sink.channelCount} channelMask=${sink.channelConfiguration} encoding=${sink.audioFormat} frames=$frames capacityMs=${frames * 1000L / rate.coerceAtLeast(1)} minBytes=$minBytes policyStereoMinBytes=$policyMinBytes readSamples=${PcmFftEngine.HOP_SIZE} fftSamples=${PcmFftEngine.FFT_SIZE}")
+                        }
+                        trace("start-begin")
                         sink.startRecording()
                         check(sink.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "AudioRecord did not start" }
+                        trace("start-end")
                         true
                     }
                 }
@@ -236,10 +253,19 @@ internal class AudioPolicyCapture(
                 var tracedNonZero = false
                 var readIndex = 0
                 while (!cancelled.get() && generation.get() == ticket) {
+                    val readStartedAt = if (readIndex < 8) SystemClock.uptimeMillis() else 0L
                     val read = sink.read(readBuf, 0, readBuf.size, AudioRecord.READ_BLOCKING)
+                    val readFinishedAt = if (readIndex < 8) SystemClock.uptimeMillis() else 0L
                     if (cancelled.get() || generation.get() != ticket) break
                     check(read > 0) { "AudioRecord.read returned $read" }
                     readIndex++
+                    if (readIndex <= 8) {
+                        // Counts only: distinguish actual zero PCM from FFT thresholding,
+                        // without recording audio samples or amplitudes.
+                        var nonZeroSamples = 0
+                        for (i in 0 until read) if (readBuf[i] != 0.toShort()) nonZeroSamples++
+                        trace("startup-read", "packet=$readIndex samples=$read readMs=${readFinishedAt - readStartedAt} nonZeroSamples=$nonZeroSamples")
+                    }
                     if (!tracedPcm) {
                         tracedPcm = true
                         PanelTiming.event("policy.first-pcm", "capture=${PanelTiming.id(this@AudioPolicyCapture)} ticket=$ticket packet=$readIndex samples=$read")
@@ -292,6 +318,10 @@ internal class AudioPolicyCapture(
             main.post {
                 if (!closed && generation.get() == ticket) onReady(ready)
             }
+        }
+
+        private fun trace(stage: String, detail: String = "") {
+            PanelTiming.event("policy.$stage", "capture=${PanelTiming.id(this@AudioPolicyCapture)} ticket=$ticket elapsedMs=${SystemClock.uptimeMillis() - queuedAt} $detail")
         }
 
         private fun unwrap(error: Throwable): Throwable =
